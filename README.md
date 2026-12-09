@@ -2,15 +2,17 @@
 
 An independent Android GBA emulator project, started from a clean codebase. It uses an original name and interface and does not modify or copy Donut Boy Pro.
 
-## First milestone
+## Current milestone
 
 - Import files through Android's document picker and keep their names and access URIs in a local library.
 - Save global preferences and per-game overrides separately.
 - Provide original settings screens for playback speed, display shape, pixel smoothing, auto-save preference, and preferred skin.
+- Run GBA ROMs with the mGBA core, show video, and provide touch controls.
+- Load `.gba` files and `.zip` archives containing a `.gba` file; keep battery save data when a game is closed.
 
 ## Current state
 
-This is the independent app foundation. ROM browsing and preference storage are implemented. It does not run games yet; the GBA emulation core, save-state engine, controller input/remapping, shaders, active display settings, and skin renderer still need implementation and device testing. Until those pieces are connected, settings are saved preferences and do not change game playback.
+PocketGBA is an independent app and does not modify or copy Donut Boy Pro. The mGBA 0.10.5 core is fetched at a pinned upstream commit during the Android build; its MPL-2.0 notice is included at `app/src/main/cpp/THIRD_PARTY_NOTICES.md`. Games need to be files the user is allowed to use. No ROMs or BIOS files are included. Touch gameplay and battery saves are connected; audio, save states, external-controller remapping, shaders, and applying the other saved video and speed preferences during play are later milestones. Test the build on an Android device before treating it as a release.
 
 Build with Android Studio after installing an Android SDK and Gradle. No ROMs, BIOS files, game assets, or Pizza Boy code are included.
 

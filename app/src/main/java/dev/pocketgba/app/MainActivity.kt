@@ -1,13 +1,23 @@
 package dev.pocketgba.app
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,9 +52,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.zip.ZipInputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -52,6 +71,141 @@ private val Ink = Color(0xFF10151D)
 private val Panel = Color(0xFF1B2530)
 private val Mint = Color(0xFF7BE0C1)
 private val Soft = Color(0xFFACB9C7)
+
+private object NativeGba {
+    init { System.loadLibrary("pocketgba_jni") }
+    external fun start(rom: ByteArray, save: ByteArray): Boolean
+    external fun drawFrame(bitmap: Bitmap)
+    external fun setKeys(keys: Int)
+    external fun saveData(): ByteArray?
+    external fun stop()
+}
+
+private class GameCanvasView(context: Context) : View(context) {
+    private val frame = Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var active = true
+
+    init { setBackgroundColor(android.graphics.Color.BLACK) }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!active) return
+        NativeGba.drawFrame(frame)
+        val scale = minOf(width / 240f, height / 160f)
+        val drawWidth = 240f * scale
+        val drawHeight = 160f * scale
+        val target = RectF((width - drawWidth) / 2, (height - drawHeight) / 2, (width + drawWidth) / 2, (height + drawHeight) / 2)
+        canvas.drawBitmap(frame, null, target, paint)
+        postInvalidateOnAnimation()
+    }
+
+    override fun onDetachedFromWindow() {
+        active = false
+        super.onDetachedFromWindow()
+    }
+}
+
+@Composable
+private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
+    val heldKeys = remember { mutableStateOf(0) }
+    val onKey: (Int, Boolean) -> Unit = { key, pressed ->
+        val bit = 1 shl key
+        heldKeys.value = if (pressed) heldKeys.value or bit else heldKeys.value and bit.inv()
+        NativeGba.setKeys(heldKeys.value)
+    }
+    Column(Modifier.fillMaxSize().background(Ink).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(game.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            TextButton(onClick = onExit) { Text("Close game") }
+        }
+        AndroidView(
+            factory = { GameCanvasView(it) },
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp)
+        )
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                HoldKey("↑", 6, onKey, Modifier.size(46.dp))
+                Row {
+                    HoldKey("←", 5, onKey, Modifier.size(46.dp))
+                    HoldKey("↓", 7, onKey, Modifier.size(46.dp))
+                    HoldKey("→", 4, onKey, Modifier.size(46.dp))
+                }
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HoldKey("SELECT", 2, onKey)
+                    HoldKey("START", 3, onKey)
+                }
+                Text("Touch controls", color = Soft, fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HoldKey("B", 1, onKey, Modifier.size(58.dp))
+                HoldKey("A", 0, onKey, Modifier.size(58.dp))
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            HoldKey("L", 9, onKey)
+            Spacer(Modifier.size(8.dp))
+            HoldKey("R", 8, onKey)
+        }
+    }
+}
+
+@Composable
+private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.padding(3.dp).pointerInteropFilter { event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> onKey(key, true)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> onKey(key, false)
+            }
+            true
+        },
+        color = Color(0xFF26343D),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(label, color = Mint, fontSize = if (label.length > 1) 11.sp else 17.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+private const val MAX_ROM_BYTES = 32 * 1024 * 1024
+
+private fun saveFile(context: Context, game: RomEntry) = File(context.filesDir, "saves/${Integer.toHexString(game.uri.hashCode())}.sav")
+
+private suspend fun readRom(context: Context, game: RomEntry): ByteArray = withContext(Dispatchers.IO) {
+    val uri = Uri.parse(game.uri)
+    val source = context.contentResolver.openInputStream(uri) ?: throw IOException("Android could not open this file.")
+    source.use { input ->
+        if (game.title.endsWith(".zip", ignoreCase = true)) {
+            ZipInputStream(input).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && entry.name.endsWith(".gba", ignoreCase = true)) return@withContext readLimited(zip)
+                    entry = zip.nextEntry
+                }
+                throw IOException("This ZIP file does not contain a .gba game file.")
+            }
+        } else readLimited(input)
+    }
+}
+
+private fun readLimited(input: java.io.InputStream): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        total += count
+        if (total > MAX_ROM_BYTES) throw IOException("This ROM is larger than the supported 32 MB limit.")
+        output.write(buffer, 0, count)
+    }
+    if (total == 0) throw IOException("This file is empty.")
+    return output.toByteArray()
+}
 
 data class RomEntry(val uri: String, val title: String)
 
@@ -89,7 +243,10 @@ private fun PocketGbaApp() {
     var global by remember { mutableStateOf(PocketStore.loadSettings(context)) }
     var selected by remember { mutableStateOf<RomEntry?>(null) }
     var page by remember { mutableStateOf("Library") }
-    var showCoreNotice by remember { mutableStateOf(false) }
+    var queuedGame by remember { mutableStateOf<RomEntry?>(null) }
+    var playing by remember { mutableStateOf<RomEntry?>(null) }
+    var loadingGame by remember { mutableStateOf(false) }
+    var playError by remember { mutableStateOf<String?>(null) }
     var override by remember(selected?.uri, global) {
         mutableStateOf(selected?.let { PocketStore.loadOverride(context, it.uri, global) } ?: global)
     }
@@ -105,61 +262,92 @@ private fun PocketGbaApp() {
         }
     }
 
+    androidx.compose.runtime.LaunchedEffect(queuedGame) {
+        val game = queuedGame ?: return@LaunchedEffect
+        loadingGame = true
+        playError = null
+        try {
+            val save = withContext(Dispatchers.IO) { saveFile(context, game).takeIf { it.isFile }?.readBytes() }
+            val rom = withContext(Dispatchers.IO) { readRom(context, game) }
+            val started = withContext(Dispatchers.IO) { NativeGba.start(rom, save ?: ByteArray(0)) }
+            if (started) playing = game else playError = "Pocket GBA could not read this game. Choose a valid .gba file or a .zip containing a .gba file."
+        } catch (error: Exception) {
+            playError = error.message ?: "Could not open this game file."
+        } finally {
+            loadingGame = false
+            queuedGame = null
+        }
+    }
+
     Surface(Modifier.fillMaxSize(), color = Ink) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("POCKET GBA", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                    Text(if (page == "Library") "Your game shelf" else "Player settings", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                }
-                Text("MVP", color = Soft, fontSize = 12.sp)
+        if (playing != null) {
+            val game = playing!!
+            fun exitGame() {
+                runCatching { NativeGba.saveData()?.let { data -> saveFile(context, game).apply { parentFile?.mkdirs(); writeBytes(data) } } }
+                NativeGba.stop()
+                playing = null
             }
-
-            when (page) {
-                "Library" -> LibraryPage(
-                    modifier = Modifier.weight(1f),
-                    games = games,
-                    selected = selected,
-                    onSelect = { game -> selected = game; override = PocketStore.loadOverride(context, game.uri, global) },
-                    onImport = { romPicker.launch(arrayOf("*/*")) },
-                    onPlay = { showCoreNotice = true },
-                    onRemove = { game -> games.remove(game); PocketStore.saveGames(context, games); if (selected == game) selected = null },
-                    override = override,
-                    onOverrideChange = { next ->
-                        override = next
-                        selected?.let { PocketStore.saveOverride(context, it.uri, next) }
+            BackHandler(onBack = ::exitGame)
+            GamePlayerScreen(game, onExit = ::exitGame)
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("POCKET GBA", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text(if (page == "Library") "Your game shelf" else "Player settings", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                     }
-                )
-                else -> SettingsPage(
-                    modifier = Modifier.weight(1f),
-                    settings = global,
-                    onChange = { next -> global = next; PocketStore.saveSettings(context, next) }
-                )
-            }
+                    Text("MVP", color = Soft, fontSize = 12.sp)
+                }
 
-            NavigationBar(containerColor = Panel) {
-                listOf("Library", "Settings").forEach { item ->
-                    NavigationBarItem(
-                        selected = page == item,
-                        onClick = { page = item },
-                        icon = { Text(if (item == "Library") "▦" else "⚙", fontSize = 18.sp) },
-                        label = { Text(item) }
+                when (page) {
+                    "Library" -> LibraryPage(
+                        modifier = Modifier.weight(1f),
+                        games = games,
+                        selected = selected,
+                        onSelect = { game -> selected = game; override = PocketStore.loadOverride(context, game.uri, global) },
+                        onImport = { romPicker.launch(arrayOf("application/octet-stream", "application/zip", "*/*")) },
+                        onPlay = { selected?.let { queuedGame = it } },
+                        onRemove = { game -> games.remove(game); PocketStore.saveGames(context, games); if (selected == game) selected = null },
+                        override = override,
+                        onOverrideChange = { next ->
+                            override = next
+                            selected?.let { PocketStore.saveOverride(context, it.uri, next) }
+                        }
                     )
+                    else -> SettingsPage(
+                        modifier = Modifier.weight(1f),
+                        settings = global,
+                        onChange = { next -> global = next; PocketStore.saveSettings(context, next) }
+                    )
+                }
+
+                NavigationBar(containerColor = Panel) {
+                    listOf("Library", "Settings").forEach { item ->
+                        NavigationBarItem(
+                            selected = page == item,
+                            onClick = { page = item },
+                            icon = { Text(if (item == "Library") "▦" else "⚙", fontSize = 18.sp) },
+                            label = { Text(item) }
+                        )
+                    }
                 }
             }
         }
     }
 
-    if (showCoreNotice) {
+    if (loadingGame) {
+        AlertDialog(onDismissRequest = {}, title = { Text("Opening game") }, text = { Text("Loading the game engine and preparing the ROM…") }, confirmButton = {}, containerColor = Panel)
+    }
+    if (playError != null) {
         AlertDialog(
-            onDismissRequest = { showCoreNotice = false },
-            title = { Text("Game engine is not connected yet") },
-            text = { Text("Your ROM is saved in the library. The next milestone is integrating a licensed GBA engine so Pocket GBA can run it.") },
-            confirmButton = { TextButton(onClick = { showCoreNotice = false }) { Text("OK") } },
+            onDismissRequest = { playError = null },
+            title = { Text("Could not start game") },
+            text = { Text(playError!!) },
+            confirmButton = { TextButton(onClick = { playError = null }) { Text("OK") } },
             containerColor = Panel,
             titleContentColor = Color.White,
             textContentColor = Soft
@@ -208,7 +396,7 @@ private fun LibraryPage(
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(game.title, color = Color.White, fontWeight = FontWeight.Medium)
-                        Text(if (selected == game) "Selected · core pending" else "Tap to select", color = Soft, fontSize = 12.sp)
+                        Text(if (selected == game) "Selected · ready to play" else "Tap to select", color = Soft, fontSize = 12.sp)
                     }
                     TextButton(onClick = { onRemove(game) }) { Text("Remove", color = Soft) }
                 }
@@ -230,7 +418,7 @@ private fun LibraryPage(
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPlay) { Text("Play") }
-                    Text("Engine integration is the next milestone", color = Soft, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
+                    Text("GBA game · touch controls", color = Soft, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
                 }
             }
         }
@@ -269,7 +457,7 @@ private fun SettingsPage(modifier: Modifier, settings: PlayerSettings, onChange:
                 Column(Modifier.padding(16.dp)) {
                     Text("Feature status", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(5.dp))
-                    Text("Settings are saved on this device. Save states, controller remapping, shaders, and the emulator engine are not connected yet.", color = Soft, fontSize = 13.sp)
+                    Text("ROM playback and touch controls are connected. Save states, external controllers, audio, shaders, and applying the saved speed and video options are future work.", color = Soft, fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.height(18.dp))
