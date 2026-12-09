@@ -14,8 +14,9 @@ set(BINARY_NAME mgba CACHE INTERNAL "mGBA library target")
 
 FetchContent_Declare(
     mgba
-    URL https://github.com/mgba-emu/mgba/archive/26b7884bc25a5933960f3cdcd98bac1ae14d42e2.tar.gz
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    GIT_REPOSITORY https://github.com/mgba-emu/mgba.git
+    GIT_TAG 26b7884bc25a5933960f3cdcd98bac1ae14d42e2
+    GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(mgba)
 

@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -153,6 +154,7 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
 }
 
 @Composable
+@OptIn(ExperimentalComposeUiApi::class)
 private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.padding(3.dp).pointerInteropFilter { event ->
