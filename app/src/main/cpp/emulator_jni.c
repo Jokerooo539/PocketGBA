@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <android/bitmap.h>
+#include <android/log.h>
 #include <mgba/core/core.h>
 #include <mgba/core/config.h>
 #include <mgba/core/interface.h>
@@ -13,23 +14,32 @@ static color_t* s_frame;
 static uint8_t* s_rom_data;
 static size_t s_width;
 static size_t s_height;
+static const char* s_last_error = "No launch attempt has been made.";
+
+static jboolean fail(JNIEnv* env, const char* message) {
+	s_last_error = message;
+	__android_log_print(ANDROID_LOG_ERROR, "PocketGBA", "%s", message);
+	(void) env;
+	return JNI_FALSE;
+}
 
 JNIEXPORT jboolean JNICALL
 Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom, jbyteArray save) {
 	(void) self;
-	if (s_core || !rom) return JNI_FALSE;
+	if (s_core) return fail(env, "A game is already running.");
+	if (!rom) return fail(env, "No ROM data was provided.");
 	jsize rom_size = (*env)->GetArrayLength(env, rom);
-	if (rom_size <= 0) return JNI_FALSE;
+	if (rom_size <= 0) return fail(env, "The selected ROM is empty.");
 	s_rom_data = malloc((size_t) rom_size);
-	if (!s_rom_data) return JNI_FALSE;
+	if (!s_rom_data) return fail(env, "There is not enough memory to load this ROM.");
 	(*env)->GetByteArrayRegion(env, rom, 0, rom_size, (jbyte*) s_rom_data);
-	if ((*env)->ExceptionCheck(env)) { free(s_rom_data); s_rom_data = NULL; return JNI_FALSE; }
+	if ((*env)->ExceptionCheck(env)) { free(s_rom_data); s_rom_data = NULL; return fail(env, "Android could not read the ROM bytes."); }
 
 	s_core = mCoreCreate(mPLATFORM_GBA);
 	if (!s_core || !s_core->init(s_core)) {
 		if (s_core) { s_core->deinit(s_core); s_core = NULL; }
 		free(s_rom_data); s_rom_data = NULL;
-		return JNI_FALSE;
+		return fail(env, "The native mGBA core could not initialize.");
 	}
 	mCoreInitConfig(s_core, "pocketgba");
 	mCoreLoadConfig(s_core);
@@ -40,7 +50,7 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 		s_core->deinit(s_core);
 		s_core = NULL;
 		free(s_rom_data); s_rom_data = NULL;
-		return JNI_FALSE;
+		return fail(env, "mGBA rejected this ROM. Use a valid, unmodified .gba file.");
 	}
 	// The core keeps the VFile and its memory mapping for the life of the game.
 
@@ -60,7 +70,7 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 		s_core->deinit(s_core);
 		s_core = NULL;
 		free(s_rom_data); s_rom_data = NULL;
-		return JNI_FALSE;
+		return fail(env, "mGBA returned an unsupported video size.");
 	}
 	s_width = width;
 	s_height = height;
@@ -70,10 +80,17 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 		s_core->deinit(s_core);
 		s_core = NULL;
 		free(s_rom_data); s_rom_data = NULL;
-		return JNI_FALSE;
+		return fail(env, "There is not enough memory to create the video frame.");
 	}
 	s_core->setVideoBuffer(s_core, s_frame, s_width);
+	s_last_error = "mGBA core loaded successfully.";
 	return JNI_TRUE;
+}
+
+JNIEXPORT jstring JNICALL
+Java_dev_pocketgba_app_NativeGba_lastError(JNIEnv* env, jobject self) {
+	(void) self;
+	return (*env)->NewStringUTF(env, s_last_error);
 }
 
 JNIEXPORT void JNICALL

@@ -76,6 +76,7 @@ private val Soft = Color(0xFFACB9C7)
 private object NativeGba {
     init { System.loadLibrary("pocketgba_jni") }
     external fun start(rom: ByteArray, save: ByteArray): Boolean
+    external fun lastError(): String
     external fun drawFrame(bitmap: Bitmap)
     external fun setKeys(keys: Int)
     external fun saveData(): ByteArray?
@@ -272,7 +273,9 @@ private fun PocketGbaApp() {
             val save = withContext(Dispatchers.IO) { saveFile(context, game).takeIf { it.isFile }?.readBytes() }
             val rom = withContext(Dispatchers.IO) { readRom(context, game) }
             val started = withContext(Dispatchers.IO) { NativeGba.start(rom, save ?: ByteArray(0)) }
-            if (started) playing = game else playError = "Pocket GBA could not read this game. Choose a valid .gba file or a .zip containing a .gba file."
+            if (started) playing = game else playError = NativeGba.lastError()
+        } catch (error: LinkageError) {
+            playError = "The native mGBA library could not load. Install the latest PocketGBA APK from the successful build."
         } catch (error: Exception) {
             playError = error.message ?: "Could not open this game file."
         } finally {
@@ -302,7 +305,13 @@ private fun PocketGbaApp() {
                         Text("POCKET GBA", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                         Text(if (page == "Library") "Your game shelf" else "Player settings", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                     }
-                    Text("MVP", color = Soft, fontSize = 12.sp)
+                    Surface(color = Panel, shape = RoundedCornerShape(50)) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(color = Mint, shape = RoundedCornerShape(50), modifier = Modifier.size(7.dp)) {}
+                            Spacer(Modifier.size(7.dp))
+                            Text("mGBA CORE", color = Soft, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        }
+                    }
                 }
 
                 when (page) {
@@ -372,12 +381,21 @@ private fun LibraryPage(
     LazyColumn(modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                    Text("A simple shelf for your GBA collection", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Import your own .gba or .zip files. Pocket GBA keeps access to the files you choose.", color = Soft, fontSize = 13.sp)
-                    Spacer(Modifier.height(14.dp))
-                    Button(onClick = onImport) { Text("Import games") }
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(color = Color(0xFF263B40), shape = RoundedCornerShape(16.dp), modifier = Modifier.size(58.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("GBA", color = Mint, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                        }
+                    }
+                    Spacer(Modifier.size(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Your games, in one place", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Import a .gba file or a ZIP with a .gba inside.", color = Soft, fontSize = 12.sp)
+                    }
+                }
+                Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp)) {
+                    Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Import a game") }
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -396,9 +414,15 @@ private fun LibraryPage(
                 shape = RoundedCornerShape(16.dp)
             ) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(color = if (selected == game) Mint else Color(0xFF26343D), shape = RoundedCornerShape(12.dp), modifier = Modifier.size(46.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(game.title.firstOrNull()?.uppercase() ?: "G", color = if (selected == game) Ink else Mint, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.size(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(game.title, color = Color.White, fontWeight = FontWeight.Medium)
-                        Text(if (selected == game) "Selected · ready to play" else "Tap to select", color = Soft, fontSize = 12.sp)
+                        Text(game.title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (selected == game) "SELECTED · GBA" else "Tap to select", color = if (selected == game) Mint else Soft, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp)
                     }
                     TextButton(onClick = { onRemove(game) }) { Text("Remove", color = Soft) }
                 }
@@ -407,9 +431,9 @@ private fun LibraryPage(
         if (selected != null) {
             item {
                 Spacer(Modifier.height(12.dp))
-                Text("PER-GAME OPTIONS", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text("GAME OPTIONS", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
                 Spacer(Modifier.height(4.dp))
-                Text("These values are stored for ${selected.title} and can override global settings.", color = Soft, fontSize = 12.sp)
+                Text("Saved just for ${selected.title}.", color = Soft, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
                 SpeedSetting(override.fastForward, { onOverrideChange(override.copy(fastForward = it)) })
                 ToggleSetting("Smooth pixels", "Use filtered scaling for this game", override.smoothPixels) {
@@ -418,10 +442,7 @@ private fun LibraryPage(
                 ToggleSetting("Auto-save", "Remember this game's resume preference", override.autoSave) {
                     onOverrideChange(override.copy(autoSave = it))
                 }
-                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onPlay) { Text("Play") }
-                    Text("GBA game · touch controls", color = Soft, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterVertically))
-                }
+                Button(onClick = onPlay, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp)) { Text("Play game") }
             }
         }
         item { Spacer(Modifier.height(14.dp)) }
