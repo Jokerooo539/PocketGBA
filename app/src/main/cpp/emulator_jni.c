@@ -83,6 +83,9 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 		return fail(env, "There is not enough memory to create the video frame.");
 	}
 	s_core->setVideoBuffer(s_core, s_frame, s_width);
+	// mGBA cores must be reset after loading the ROM and configuring video before
+	// the first frame is run; otherwise the CPU/board state is not initialized.
+	s_core->reset(s_core);
 	s_last_error = "mGBA core loaded successfully.";
 	return JNI_TRUE;
 }
