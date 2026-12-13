@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 static struct mCore* s_core;
 static color_t* s_frame;
@@ -15,6 +16,24 @@ static uint8_t* s_rom_data;
 static size_t s_width;
 static size_t s_height;
 static const char* s_last_error = "No launch attempt has been made.";
+static bool s_fast_forward;
+static bool s_rewinding;
+static uint8_t* s_rewind_states;
+static color_t* s_rewind_frames;
+static size_t s_state_size;
+static unsigned s_rewind_count;
+static unsigned s_rewind_head;
+static unsigned s_frame_ticks;
+
+#define REWIND_SLOTS 30
+#define REWIND_INTERVAL 3
+
+static void clear_rewind(void) {
+	free(s_rewind_states); s_rewind_states = NULL;
+	free(s_rewind_frames); s_rewind_frames = NULL;
+	s_state_size = 0;
+	s_rewind_count = s_rewind_head = s_frame_ticks = 0;
+}
 
 static jboolean fail(JNIEnv* env, const char* message) {
 	s_last_error = message;
@@ -86,6 +105,14 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 	// mGBA cores must be reset after loading the ROM and configuring video before
 	// the first frame is run; otherwise the CPU/board state is not initialized.
 	s_core->reset(s_core);
+	s_state_size = s_core->stateSize(s_core);
+	if (s_state_size > 0 && s_state_size <= 2 * 1024 * 1024) {
+		s_rewind_states = calloc(REWIND_SLOTS, s_state_size);
+		s_rewind_frames = calloc(REWIND_SLOTS * s_width * s_height, sizeof(color_t));
+		if (!s_rewind_states || !s_rewind_frames) clear_rewind();
+	}
+	s_fast_forward = false;
+	s_rewinding = false;
 	s_last_error = "mGBA core loaded successfully.";
 	return JNI_TRUE;
 }
@@ -105,7 +132,27 @@ Java_dev_pocketgba_app_NativeGba_drawFrame(JNIEnv* env, jobject self, jobject bi
 	    info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width != s_width || info.height != s_height) return;
 	void* pixels = NULL;
 	if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) return;
-	s_core->runFrame(s_core);
+	if (s_rewinding && s_rewind_count > 0 && s_rewind_states && s_rewind_frames) {
+		if (++s_frame_ticks >= REWIND_INTERVAL) {
+			s_frame_ticks = 0;
+			s_rewind_head = (s_rewind_head + REWIND_SLOTS - 1) % REWIND_SLOTS;
+			--s_rewind_count;
+			(void) s_core->loadState(s_core, s_rewind_states + s_rewind_head * s_state_size);
+			memcpy(s_frame, s_rewind_frames + s_rewind_head * s_width * s_height, s_width * s_height * sizeof(color_t));
+		}
+	} else {
+		unsigned frames = s_fast_forward ? 2 : 1;
+		for (unsigned i = 0; i < frames; ++i) {
+			s_core->runFrame(s_core);
+			if (s_rewind_states && s_rewind_frames && ++s_frame_ticks >= REWIND_INTERVAL) {
+				s_frame_ticks = 0;
+				(void) s_core->saveState(s_core, s_rewind_states + s_rewind_head * s_state_size);
+				memcpy(s_rewind_frames + s_rewind_head * s_width * s_height, s_frame, s_width * s_height * sizeof(color_t));
+				s_rewind_head = (s_rewind_head + 1) % REWIND_SLOTS;
+				if (s_rewind_count < REWIND_SLOTS) ++s_rewind_count;
+			}
+		}
+	}
 	for (size_t y = 0; y < s_height; ++y) {
 		uint32_t* row = (uint32_t*)((uint8_t*) pixels + y * info.stride);
 		for (size_t x = 0; x < s_width; ++x) {
@@ -123,6 +170,43 @@ JNIEXPORT void JNICALL
 Java_dev_pocketgba_app_NativeGba_setKeys(JNIEnv* env, jobject self, jint keys) {
 	(void) env; (void) self;
 	if (s_core) s_core->setKeys(s_core, (uint32_t) keys);
+}
+
+JNIEXPORT void JNICALL
+Java_dev_pocketgba_app_NativeGba_setFastForward(JNIEnv* env, jobject self, jboolean enabled) {
+	(void) env; (void) self;
+	s_fast_forward = enabled == JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_dev_pocketgba_app_NativeGba_setRewinding(JNIEnv* env, jobject self, jboolean enabled) {
+	(void) env; (void) self;
+	s_rewinding = enabled == JNI_TRUE;
+	s_frame_ticks = 0;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_dev_pocketgba_app_NativeGba_quickSave(JNIEnv* env, jobject self) {
+	(void) self;
+	if (!s_core || !s_state_size || s_state_size > 2 * 1024 * 1024) return NULL;
+	void* state = malloc(s_state_size);
+	if (!state || !s_core->saveState(s_core, state)) { free(state); return NULL; }
+	jbyteArray result = (*env)->NewByteArray(env, (jsize) s_state_size);
+	if (result) (*env)->SetByteArrayRegion(env, result, 0, (jsize) s_state_size, (const jbyte*) state);
+	free(state);
+	return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_dev_pocketgba_app_NativeGba_quickLoad(JNIEnv* env, jobject self, jbyteArray state) {
+	(void) self;
+	if (!s_core || !state || !s_state_size || (size_t) (*env)->GetArrayLength(env, state) != s_state_size) return JNI_FALSE;
+	jbyte* bytes = (*env)->GetByteArrayElements(env, state, NULL);
+	if (!bytes) return JNI_FALSE;
+	bool loaded = s_core->loadState(s_core, bytes);
+	(*env)->ReleaseByteArrayElements(env, state, bytes, JNI_ABORT);
+	if (loaded) { s_rewind_count = s_rewind_head = s_frame_ticks = 0; }
+	return loaded ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jbyteArray JNICALL
@@ -151,5 +235,7 @@ Java_dev_pocketgba_app_NativeGba_stop(JNIEnv* env, jobject self) {
 	free(s_rom_data);
 	s_rom_data = NULL;
 	s_width = s_height = 0;
+	clear_rewind();
+	s_fast_forward = s_rewinding = false;
 }
 

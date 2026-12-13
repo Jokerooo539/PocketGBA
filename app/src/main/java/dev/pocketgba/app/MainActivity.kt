@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
-import android.view.MotionEvent
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -16,6 +15,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,11 +53,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,6 +85,10 @@ private object NativeGba {
     external fun drawFrame(bitmap: Bitmap)
     external fun setKeys(keys: Int)
     external fun saveData(): ByteArray?
+    external fun setFastForward(enabled: Boolean)
+    external fun setRewinding(enabled: Boolean)
+    external fun quickSave(): ByteArray?
+    external fun quickLoad(state: ByteArray): Boolean
     external fun stop()
 }
 
@@ -111,59 +120,73 @@ private class GameCanvasView(context: Context) : View(context) {
 @Composable
 private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
     val heldKeys = remember { mutableStateOf(0) }
+    var fastForward by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val context = LocalContext.current
     val onKey: (Int, Boolean) -> Unit = { key, pressed ->
         val bit = 1 shl key
         heldKeys.value = if (pressed) heldKeys.value or bit else heldKeys.value and bit.inv()
         NativeGba.setKeys(heldKeys.value)
     }
-    Column(Modifier.fillMaxSize().background(Ink).padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(game.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onClick = onExit) { Text("Close game") }
+            TextButton(onClick = onExit) { Text("✕  Close", fontWeight = FontWeight.Bold) }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { fastForward = !fastForward; NativeGba.setFastForward(fastForward) }, modifier = Modifier.weight(1f)) { Text(if (fastForward) "Speed 2×" else "Speed 1×", maxLines = 1) }
+            HoldAction("⏪ Rewind", { pressed -> NativeGba.setRewinding(pressed) }, Modifier.weight(1f).height(42.dp))
+            OutlinedButton(onClick = {
+                runCatching { NativeGba.quickSave()?.let { data -> quickStateFile(context, game).apply { parentFile?.mkdirs(); writeBytes(data) }; message = "Quick save created" } ?: run { message = "Quick save could not be created" } }
+            }, modifier = Modifier.weight(1f)) { Text("Quick save", maxLines = 1) }
+            OutlinedButton(onClick = {
+                val state = quickStateFile(context, game)
+                message = if (state.isFile && runCatching { NativeGba.quickLoad(state.readBytes()) }.getOrDefault(false)) "Quick save loaded" else "No quick save found"
+            }, modifier = Modifier.weight(1f)) { Text("Load", maxLines = 1) }
+        }
+        if (message.isNotBlank()) Text(message, color = Mint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
         AndroidView(
             factory = { GameCanvasView(it) },
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 8.dp)
+            modifier = Modifier.fillMaxWidth().aspectRatio(1.5f).padding(vertical = 6.dp)
         )
-        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                HoldKey("↑", 6, onKey, Modifier.size(46.dp))
-                Row {
-                    HoldKey("←", 5, onKey, Modifier.size(46.dp))
-                    HoldKey("↓", 7, onKey, Modifier.size(46.dp))
-                    HoldKey("→", 4, onKey, Modifier.size(46.dp))
+        Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    HoldKey("↑", 6, onKey, Modifier.size(56.dp))
+                    Row {
+                        HoldKey("←", 5, onKey, Modifier.size(56.dp))
+                        HoldKey("↓", 7, onKey, Modifier.size(56.dp))
+                        HoldKey("→", 4, onKey, Modifier.size(56.dp))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HoldKey("B", 1, onKey, Modifier.size(66.dp))
+                    HoldKey("A", 0, onKey, Modifier.size(66.dp))
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HoldKey("SELECT", 2, onKey)
-                    HoldKey("START", 3, onKey)
-                }
-                Text("Touch controls", color = Soft, fontSize = 11.sp, modifier = Modifier.padding(top = 7.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                HoldKey("SELECT", 2, onKey, Modifier.width(70.dp).height(50.dp))
+                HoldKey("START", 3, onKey, Modifier.width(70.dp).height(50.dp))
+                HoldKey("L", 9, onKey, Modifier.size(width = 52.dp, height = 44.dp))
+                HoldKey("R", 8, onKey, Modifier.size(width = 52.dp, height = 44.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HoldKey("B", 1, onKey, Modifier.size(58.dp))
-                HoldKey("A", 0, onKey, Modifier.size(58.dp))
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            HoldKey("L", 9, onKey)
-            Spacer(Modifier.size(8.dp))
-            HoldKey("R", 8, onKey)
         }
     }
 }
 
 @Composable
-@OptIn(ExperimentalComposeUiApi::class)
 private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.padding(3.dp).pointerInteropFilter { event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> onKey(key, true)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_CANCEL -> onKey(key, false)
+        modifier = modifier.padding(3.dp).pointerInput(key) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                onKey(key, true)
+                try {
+                    waitForUpOrCancellation()
+                } finally {
+                    onKey(key, false)
+                }
             }
-            true
         },
         color = Color(0xFF26343D),
         shape = RoundedCornerShape(18.dp)
@@ -174,9 +197,29 @@ private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modi
     }
 }
 
+@Composable
+private fun HoldAction(label: String, onPress: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.padding(3.dp).pointerInput(label) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                onPress(true)
+                try { waitForUpOrCancellation() } finally { onPress(false) }
+            }
+        },
+        color = Color(0xFF26343D),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+            Text(label, color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+    }
+}
+
 private const val MAX_ROM_BYTES = 32 * 1024 * 1024
 
 private fun saveFile(context: Context, game: RomEntry) = File(context.filesDir, "saves/${Integer.toHexString(game.uri.hashCode())}.sav")
+private fun quickStateFile(context: Context, game: RomEntry) = File(context.filesDir, "quickstates/${Integer.toHexString(game.uri.hashCode())}.state")
 
 private suspend fun readRom(context: Context, game: RomEntry): ByteArray = withContext(Dispatchers.IO) {
     val uri = Uri.parse(game.uri)
@@ -480,7 +523,7 @@ private fun SettingsPage(modifier: Modifier, settings: PlayerSettings, onChange:
                 Column(Modifier.padding(16.dp)) {
                     Text("Feature status", color = Color.White, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(5.dp))
-                    Text("ROM playback and touch controls are connected. Save states, external controllers, audio, shaders, and applying the saved speed and video options are future work.", color = Soft, fontSize = 13.sp)
+                    Text("ROM playback, touch controls, rewind, and quick save states are connected. External controllers, audio, shaders, and saved video options are future work.", color = Soft, fontSize = 13.sp)
                 }
             }
             Spacer(Modifier.height(18.dp))
