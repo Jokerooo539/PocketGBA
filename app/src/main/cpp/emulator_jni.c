@@ -16,50 +16,23 @@ static uint8_t* s_rom_data;
 static size_t s_width;
 static size_t s_height;
 static const char* s_last_error = "No launch attempt has been made.";
-static float s_speed = 1.0f;
-static float s_speed_accumulator;
+static bool s_fast_forward;
 static bool s_rewinding;
 static uint8_t* s_rewind_states;
 static color_t* s_rewind_frames;
 static size_t s_state_size;
 static unsigned s_rewind_count;
 static unsigned s_rewind_head;
-static unsigned s_rewind_slots;
-static unsigned s_capture_ticks;
-static unsigned s_rewind_ticks;
-static unsigned s_capture_interval = 15;
-static unsigned s_rewind_seconds = 5;
+static unsigned s_frame_ticks;
 
-#define MAX_REWIND_MEMORY (64u * 1024u * 1024u)
-#define MAX_REWIND_SLOTS 120
-#define REWIND_HOLD_STEP_INTERVAL 3
+#define REWIND_SLOTS 30
+#define REWIND_INTERVAL 3
 
 static void clear_rewind(void) {
 	free(s_rewind_states); s_rewind_states = NULL;
 	free(s_rewind_frames); s_rewind_frames = NULL;
-	s_rewind_count = s_rewind_head = s_rewind_slots = 0;
-	s_capture_ticks = s_rewind_ticks = 0;
-}
-
-static void configure_rewind(unsigned seconds) {
-	clear_rewind();
-	if (!s_core || !s_state_size || s_state_size > 2 * 1024 * 1024) return;
-	size_t frame_bytes = s_width * s_height * sizeof(color_t);
-	if (frame_bytes > MAX_REWIND_MEMORY || s_state_size > MAX_REWIND_MEMORY - frame_bytes) return;
-	size_t bytes_per_slot = s_state_size + frame_bytes;
-	unsigned available = (unsigned) (MAX_REWIND_MEMORY / bytes_per_slot);
-	unsigned wanted = seconds * 4;
-	if (wanted > MAX_REWIND_SLOTS) wanted = MAX_REWIND_SLOTS;
-	if (available < 2) return;
-	s_rewind_slots = wanted < available ? wanted : available;
-	s_rewind_states = calloc(s_rewind_slots, s_state_size);
-	s_rewind_frames = calloc(s_rewind_slots, s_width * s_height * sizeof(color_t));
-	if (!s_rewind_states || !s_rewind_frames) {
-		clear_rewind();
-		return;
-	}
-	s_capture_interval = (seconds * 60 + s_rewind_slots - 1) / s_rewind_slots;
-	if (!s_capture_interval) s_capture_interval = 1;
+	s_state_size = 0;
+	s_rewind_count = s_rewind_head = s_frame_ticks = 0;
 }
 
 static jboolean fail(JNIEnv* env, const char* message) {
@@ -133,9 +106,12 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 	// the first frame is run; otherwise the CPU/board state is not initialized.
 	s_core->reset(s_core);
 	s_state_size = s_core->stateSize(s_core);
-	configure_rewind(s_rewind_seconds);
-	s_speed = 1.0f;
-	s_speed_accumulator = 0.0f;
+	if (s_state_size > 0 && s_state_size <= 2 * 1024 * 1024) {
+		s_rewind_states = calloc(REWIND_SLOTS, s_state_size);
+		s_rewind_frames = calloc(REWIND_SLOTS * s_width * s_height, sizeof(color_t));
+		if (!s_rewind_states || !s_rewind_frames) clear_rewind();
+	}
+	s_fast_forward = false;
 	s_rewinding = false;
 	s_last_error = "mGBA core loaded successfully.";
 	return JNI_TRUE;
@@ -156,30 +132,24 @@ Java_dev_pocketgba_app_NativeGba_drawFrame(JNIEnv* env, jobject self, jobject bi
 	    info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width != s_width || info.height != s_height) return;
 	void* pixels = NULL;
 	if (AndroidBitmap_lockPixels(env, bitmap, &pixels) != ANDROID_BITMAP_RESULT_SUCCESS || !pixels) return;
-	if (s_rewinding) {
-		if (s_rewind_count > 0 && s_rewind_slots && s_rewind_states && s_rewind_frames &&
-		    ++s_rewind_ticks >= REWIND_HOLD_STEP_INTERVAL) {
-			s_rewind_ticks = 0;
-			unsigned previous = (s_rewind_head + s_rewind_slots - 1) % s_rewind_slots;
-			if (s_core->loadState(s_core, s_rewind_states + previous * s_state_size)) {
-				memcpy(s_frame, s_rewind_frames + previous * s_width * s_height, s_width * s_height * sizeof(color_t));
-				s_rewind_head = previous;
-				--s_rewind_count;
-			}
+	if (s_rewinding && s_rewind_count > 0 && s_rewind_states && s_rewind_frames) {
+		if (++s_frame_ticks >= REWIND_INTERVAL) {
+			s_frame_ticks = 0;
+			s_rewind_head = (s_rewind_head + REWIND_SLOTS - 1) % REWIND_SLOTS;
+			--s_rewind_count;
+			(void) s_core->loadState(s_core, s_rewind_states + s_rewind_head * s_state_size);
+			memcpy(s_frame, s_rewind_frames + s_rewind_head * s_width * s_height, s_width * s_height * sizeof(color_t));
 		}
 	} else {
-		s_speed_accumulator += s_speed;
-		unsigned frames = (unsigned) s_speed_accumulator;
-		s_speed_accumulator -= frames;
+		unsigned frames = s_fast_forward ? 2 : 1;
 		for (unsigned i = 0; i < frames; ++i) {
 			s_core->runFrame(s_core);
-			if (s_rewind_slots && s_rewind_states && s_rewind_frames && ++s_capture_ticks >= s_capture_interval) {
-				s_capture_ticks = 0;
-				if (s_core->saveState(s_core, s_rewind_states + s_rewind_head * s_state_size)) {
-					memcpy(s_rewind_frames + s_rewind_head * s_width * s_height, s_frame, s_width * s_height * sizeof(color_t));
-					s_rewind_head = (s_rewind_head + 1) % s_rewind_slots;
-					if (s_rewind_count < s_rewind_slots) ++s_rewind_count;
-				}
+			if (s_rewind_states && s_rewind_frames && ++s_frame_ticks >= REWIND_INTERVAL) {
+				s_frame_ticks = 0;
+				(void) s_core->saveState(s_core, s_rewind_states + s_rewind_head * s_state_size);
+				memcpy(s_rewind_frames + s_rewind_head * s_width * s_height, s_frame, s_width * s_height * sizeof(color_t));
+				s_rewind_head = (s_rewind_head + 1) % REWIND_SLOTS;
+				if (s_rewind_count < REWIND_SLOTS) ++s_rewind_count;
 			}
 		}
 	}
@@ -203,33 +173,16 @@ Java_dev_pocketgba_app_NativeGba_setKeys(JNIEnv* env, jobject self, jint keys) {
 }
 
 JNIEXPORT void JNICALL
-Java_dev_pocketgba_app_NativeGba_setSpeed(JNIEnv* env, jobject self, jfloat multiplier) {
+Java_dev_pocketgba_app_NativeGba_setFastForward(JNIEnv* env, jobject self, jboolean enabled) {
 	(void) env; (void) self;
-	if (multiplier < 1.0f) multiplier = 1.0f;
-	if (multiplier > 4.0f) multiplier = 4.0f;
-	s_speed = multiplier;
-	s_speed_accumulator = 0.0f;
+	s_fast_forward = enabled == JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL
 Java_dev_pocketgba_app_NativeGba_setRewinding(JNIEnv* env, jobject self, jboolean enabled) {
 	(void) env; (void) self;
 	s_rewinding = enabled == JNI_TRUE;
-	s_rewind_ticks = 0;
-}
-
-JNIEXPORT void JNICALL
-Java_dev_pocketgba_app_NativeGba_setRewindSeconds(JNIEnv* env, jobject self, jint seconds) {
-	(void) env; (void) self;
-	if (seconds != 5 && seconds != 10 && seconds != 15 && seconds != 30) return;
-	s_rewind_seconds = (unsigned) seconds;
-	if (s_core) configure_rewind(s_rewind_seconds);
-}
-
-JNIEXPORT jboolean JNICALL
-Java_dev_pocketgba_app_NativeGba_rewindAvailable(JNIEnv* env, jobject self) {
-	(void) env; (void) self;
-	return s_rewind_slots > 0 ? JNI_TRUE : JNI_FALSE;
+	s_frame_ticks = 0;
 }
 
 JNIEXPORT jbyteArray JNICALL
@@ -252,7 +205,7 @@ Java_dev_pocketgba_app_NativeGba_quickLoad(JNIEnv* env, jobject self, jbyteArray
 	if (!bytes) return JNI_FALSE;
 	bool loaded = s_core->loadState(s_core, bytes);
 	(*env)->ReleaseByteArrayElements(env, state, bytes, JNI_ABORT);
-	if (loaded) { s_rewind_count = s_rewind_head = s_capture_ticks = s_rewind_ticks = 0; }
+	if (loaded) { s_rewind_count = s_rewind_head = s_frame_ticks = 0; }
 	return loaded ? JNI_TRUE : JNI_FALSE;
 }
 
@@ -283,9 +236,6 @@ Java_dev_pocketgba_app_NativeGba_stop(JNIEnv* env, jobject self) {
 	s_rom_data = NULL;
 	s_width = s_height = 0;
 	clear_rewind();
-	s_state_size = 0;
-	s_speed = 1.0f;
-	s_speed_accumulator = 0.0f;
-	s_rewinding = false;
+	s_fast_forward = s_rewinding = false;
 }
 

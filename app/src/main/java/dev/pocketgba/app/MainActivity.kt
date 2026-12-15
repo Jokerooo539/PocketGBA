@@ -18,7 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +60,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,10 +85,8 @@ private object NativeGba {
     external fun drawFrame(bitmap: Bitmap)
     external fun setKeys(keys: Int)
     external fun saveData(): ByteArray?
-    external fun setSpeed(multiplier: Float)
+    external fun setFastForward(enabled: Boolean)
     external fun setRewinding(enabled: Boolean)
-    external fun setRewindSeconds(seconds: Int)
-    external fun rewindAvailable(): Boolean
     external fun quickSave(): ByteArray?
     external fun quickLoad(state: ByteArray): Boolean
     external fun stop()
@@ -124,31 +120,9 @@ private class GameCanvasView(context: Context) : View(context) {
 @Composable
 private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
     val heldKeys = remember { mutableStateOf(0) }
-    val context = LocalContext.current
-    var settings by remember(game.uri) {
-        mutableStateOf(PocketStore.loadOverride(context, game.uri, PocketStore.loadSettings(context)))
-    }
-    var speed by remember(game.uri) { mutableStateOf(settings.fastForward) }
-    var showPlayerSettings by remember { mutableStateOf(false) }
+    var fastForward by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    val speedOptions = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 3f, 4f)
-    androidx.compose.runtime.LaunchedEffect(game.uri) {
-        NativeGba.setSpeed(speed)
-        NativeGba.setRewindSeconds(settings.rewindSeconds)
-    }
-    fun updateSettings(next: PlayerSettings) {
-        if (next.rewindSeconds != settings.rewindSeconds) {
-            NativeGba.setRewindSeconds(next.rewindSeconds)
-            message = if (NativeGba.rewindAvailable()) "Rewind set to ${next.rewindSeconds}s" else "Rewind buffer unavailable on this device"
-        }
-        settings = next
-        PocketStore.saveOverride(context, game.uri, next)
-    }
-    fun updateSpeed(next: Float) {
-        speed = next
-        NativeGba.setSpeed(next)
-        updateSettings(settings.copy(fastForward = next))
-    }
+    val context = LocalContext.current
     val onKey: (Int, Boolean) -> Unit = { key, pressed ->
         val bit = 1 shl key
         heldKeys.value = if (pressed) heldKeys.value or bit else heldKeys.value and bit.inv()
@@ -157,14 +131,10 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
     Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(game.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onClick = { showPlayerSettings = true }) { Text("⚙ Settings", fontWeight = FontWeight.Bold) }
             TextButton(onClick = onExit) { Text("✕  Close", fontWeight = FontWeight.Bold) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = {
-                val index = speedOptions.indexOfFirst { it == speed }.coerceAtLeast(0)
-                updateSpeed(speedOptions[(index + 1) % speedOptions.size])
-            }, modifier = Modifier.weight(1f)) { Text("${speed}×", maxLines = 1) }
+            OutlinedButton(onClick = { fastForward = !fastForward; NativeGba.setFastForward(fastForward) }, modifier = Modifier.weight(1f)) { Text(if (fastForward) "Speed 2×" else "Speed 1×", maxLines = 1) }
             HoldAction("⏪ Rewind", { pressed -> NativeGba.setRewinding(pressed) }, Modifier.weight(1f).height(42.dp))
             OutlinedButton(onClick = {
                 runCatching { NativeGba.quickSave()?.let { data -> quickStateFile(context, game).apply { parentFile?.mkdirs(); writeBytes(data) }; message = "Quick save created" } ?: run { message = "Quick save could not be created" } }
@@ -182,45 +152,25 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
         Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    HoldKey("↑", 6, onKey, Modifier.size((56 * settings.controlSize).dp))
+                    HoldKey("↑", 6, onKey, Modifier.size(56.dp))
                     Row {
-                        HoldKey("←", 5, onKey, Modifier.size((56 * settings.controlSize).dp))
-                        HoldKey("↓", 7, onKey, Modifier.size((56 * settings.controlSize).dp))
-                        HoldKey("→", 4, onKey, Modifier.size((56 * settings.controlSize).dp))
+                        HoldKey("←", 5, onKey, Modifier.size(56.dp))
+                        HoldKey("↓", 7, onKey, Modifier.size(56.dp))
+                        HoldKey("→", 4, onKey, Modifier.size(56.dp))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HoldKey("B", 1, onKey, Modifier.size((66 * settings.controlSize).dp))
-                    HoldKey("A", 0, onKey, Modifier.size((66 * settings.controlSize).dp))
+                    HoldKey("B", 1, onKey, Modifier.size(66.dp))
+                    HoldKey("A", 0, onKey, Modifier.size(66.dp))
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                HoldKey("SELECT", 2, onKey, Modifier.width((70 * settings.controlSize).dp).height((50 * settings.controlSize).dp))
-                HoldKey("START", 3, onKey, Modifier.width((70 * settings.controlSize).dp).height((50 * settings.controlSize).dp))
-                HoldKey("L", 9, onKey, Modifier.size(width = (52 * settings.controlSize).dp, height = (44 * settings.controlSize).dp))
-                HoldKey("R", 8, onKey, Modifier.size(width = (52 * settings.controlSize).dp, height = (44 * settings.controlSize).dp))
+                HoldKey("SELECT", 2, onKey, Modifier.width(70.dp).height(50.dp))
+                HoldKey("START", 3, onKey, Modifier.width(70.dp).height(50.dp))
+                HoldKey("L", 9, onKey, Modifier.size(width = 52.dp, height = 44.dp))
+                HoldKey("R", 8, onKey, Modifier.size(width = 52.dp, height = 44.dp))
             }
         }
-    }
-    if (showPlayerSettings) {
-        AlertDialog(
-            onDismissRequest = { showPlayerSettings = false },
-            title = { Text("Game settings") },
-            text = {
-                Column {
-                    SpeedSetting(speed) { updateSpeed(it) }
-                    Text("Rewind history · ${settings.rewindSeconds} seconds", color = Color.White, modifier = Modifier.padding(top = 10.dp))
-                    RewindDurationSetting(settings.rewindSeconds) { seconds -> updateSettings(settings.copy(rewindSeconds = seconds)) }
-                    Text("Touch button size · ${(settings.controlSize * 100).toInt()}%", color = Color.White, modifier = Modifier.padding(top = 10.dp))
-                    Slider(value = settings.controlSize, onValueChange = { updateSettings(settings.copy(controlSize = it)) }, valueRange = 0.75f..1.05f, steps = 5)
-                    Text("Rewind works while you hold the ⏪ button.", color = Soft, fontSize = 12.sp)
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPlayerSettings = false }) { Text("Done") } },
-            containerColor = Panel,
-            titleContentColor = Color.White,
-            textContentColor = Soft
-        )
     }
 }
 
@@ -306,13 +256,11 @@ private fun readLimited(input: java.io.InputStream): ByteArray {
 data class RomEntry(val uri: String, val title: String)
 
 data class PlayerSettings(
-    val fastForward: Float = 1f,
+    val fastForward: Float = 2f,
     val aspectRatio: String = "Original",
     val smoothPixels: Boolean = false,
     val autoSave: Boolean = true,
-    val skin: String = "Mint",
-    val rewindSeconds: Int = 5,
-    val controlSize: Float = 1f
+    val skin: String = "Mint"
 )
 
 class MainActivity : ComponentActivity() {
@@ -551,6 +499,7 @@ private fun SettingsPage(modifier: Modifier, settings: PlayerSettings, onChange:
             Text("PLAYBACK", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             Spacer(Modifier.height(8.dp))
             SpeedSetting(settings.fastForward) { onChange(settings.copy(fastForward = it)) }
+            Text("Fast-forward limit · ${settings.fastForward.toInt()}×", color = Soft, fontSize = 12.sp)
             Spacer(Modifier.height(18.dp))
             Text("VIDEO", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             Spacer(Modifier.height(8.dp))
@@ -566,10 +515,6 @@ private fun SettingsPage(modifier: Modifier, settings: PlayerSettings, onChange:
             ToggleSetting("Auto-save preference", "Remember the selected game between launches", settings.autoSave) {
                 onChange(settings.copy(autoSave = it))
             }
-            Text("Rewind history · ${settings.rewindSeconds} seconds", color = Color.White, modifier = Modifier.padding(top = 12.dp))
-            RewindDurationSetting(settings.rewindSeconds) { onChange(settings.copy(rewindSeconds = it)) }
-            Text("Touch button size · ${(settings.controlSize * 100).toInt()}%", color = Color.White, modifier = Modifier.padding(top = 8.dp))
-            Slider(value = settings.controlSize, onValueChange = { onChange(settings.copy(controlSize = it)) }, valueRange = 0.75f..1.05f, steps = 5)
             ChoiceSetting("Control skin", settings.skin, listOf("Mint", "Slate", "Classic")) {
                 onChange(settings.copy(skin = it))
             }
@@ -589,33 +534,8 @@ private fun SettingsPage(modifier: Modifier, settings: PlayerSettings, onChange:
 @Composable
 private fun SpeedSetting(value: Float, onChange: (Float) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text("Playback speed · ${speedLabel(value)}", color = Color.White)
-        Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 3f, 4f).forEach { speed ->
-                if (speed == value) Button(onClick = { onChange(speed) }) { Text(speedLabel(speed), fontSize = 11.sp) }
-                else OutlinedButton(onClick = { onChange(speed) }) { Text(speedLabel(speed), fontSize = 11.sp) }
-            }
-        }
-    }
-}
-
-private fun speedLabel(speed: Float): String = "${speed.toString().removeSuffix(".0")}×"
-
-@Composable
-private fun RewindDurationSetting(seconds: Int, onChange: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 5.dp).horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        listOf(5, 10, 15, 30).forEach { duration ->
-            if (duration == seconds) Button(onClick = { onChange(duration) }) { Text("${duration}s") }
-            else OutlinedButton(onClick = { onChange(duration) }) { Text("${duration}s") }
-        }
+        Text("Fast-forward limit · ${value.toInt()}×", color = Color.White)
+        Slider(value = value, onValueChange = onChange, valueRange = 2f..8f, steps = 5)
     }
 }
 
@@ -691,15 +611,11 @@ private object PocketStore {
         return runCatching {
             val json = JSONObject(raw)
             PlayerSettings(
-                fastForward = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 3f, 4f).minByOrNull {
-                    kotlin.math.abs(it - json.optDouble("fastForward", fallback.fastForward.toDouble()).toFloat())
-                } ?: fallback.fastForward,
+                fastForward = json.optDouble("fastForward", fallback.fastForward.toDouble()).toFloat().coerceIn(2f, 8f),
                 aspectRatio = json.optString("aspectRatio", fallback.aspectRatio),
                 smoothPixels = json.optBoolean("smoothPixels", fallback.smoothPixels),
                 autoSave = json.optBoolean("autoSave", fallback.autoSave),
-                skin = json.optString("skin", fallback.skin),
-                rewindSeconds = json.optInt("rewindSeconds", fallback.rewindSeconds).let { if (it in listOf(5, 10, 15, 30)) it else fallback.rewindSeconds },
-                controlSize = json.optDouble("controlSize", fallback.controlSize.toDouble()).toFloat().coerceIn(0.75f, 1.05f)
+                skin = json.optString("skin", fallback.skin)
             )
         }.getOrDefault(fallback)
     }
@@ -710,7 +626,5 @@ private object PocketStore {
         .put("smoothPixels", settings.smoothPixels)
         .put("autoSave", settings.autoSave)
         .put("skin", settings.skin)
-        .put("rewindSeconds", settings.rewindSeconds)
-        .put("controlSize", settings.controlSize)
 }
 
