@@ -122,60 +122,157 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
     val heldKeys = remember { mutableStateOf(0) }
     var fastForward by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var showControlsSettings by remember { mutableStateOf(false) }
+    var showSaveManager by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    var settings by remember(game.uri) {
+        mutableStateOf(PocketStore.loadOverride(context, game.uri, PocketStore.loadSettings(context)))
+    }
+    var saveSlots by remember(game.uri) { mutableStateOf(loadSavedStateSlots(context, game)) }
     val onKey: (Int, Boolean) -> Unit = { key, pressed ->
         val bit = 1 shl key
         heldKeys.value = if (pressed) heldKeys.value or bit else heldKeys.value and bit.inv()
         NativeGba.setKeys(heldKeys.value)
     }
+    fun updateSettings(next: PlayerSettings) {
+        settings = next
+        PocketStore.saveOverride(context, game.uri, next)
+    }
+    fun saveSlot(slot: SavedStateSlot) {
+        val state = runCatching { NativeGba.quickSave() }.getOrNull()
+        if (state == null) {
+            message = "Could not create save state"
+        } else {
+            runCatching {
+                slot.file.parentFile?.mkdirs()
+                slot.file.writeBytes(state)
+            }.onSuccess {
+                message = "${slot.title} saved"
+                saveSlots = loadSavedStateSlots(context, game)
+            }.onFailure {
+                message = "Could not write the save file"
+            }
+        }
+    }
+    fun loadSlot(slot: SavedStateSlot) {
+        val loaded = runCatching { slot.file.isFile && NativeGba.quickLoad(slot.file.readBytes()) }.getOrDefault(false)
+        message = if (loaded) "${slot.title} loaded" else "Could not load that save state"
+        if (loaded) NativeGba.setRewinding(false)
+    }
+    fun deleteSlot(slot: SavedStateSlot) {
+        if (runCatching { !slot.file.exists() || slot.file.delete() }.getOrDefault(false)) {
+            message = "${slot.title} deleted"
+            saveSlots = loadSavedStateSlots(context, game)
+        } else {
+            message = "Could not delete that save state"
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Ink).statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(game.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onClick = onExit) { Text("✕  Close", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { showControlsSettings = true }) { Text("Controls", fontWeight = FontWeight.Bold) }
+            TextButton(onClick = onExit) { Text("✕ Close", fontWeight = FontWeight.Bold) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { fastForward = !fastForward; NativeGba.setFastForward(fastForward) }, modifier = Modifier.weight(1f)) { Text(if (fastForward) "Speed 2×" else "Speed 1×", maxLines = 1) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { fastForward = !fastForward; NativeGba.setFastForward(fastForward) }, modifier = Modifier.weight(1f)) {
+                Text(if (fastForward) "Speed 2×" else "Speed 1×", maxLines = 1)
+            }
             HoldAction("⏪ Rewind", { pressed -> NativeGba.setRewinding(pressed) }, Modifier.weight(1f).height(42.dp))
-            OutlinedButton(onClick = {
-                runCatching { NativeGba.quickSave()?.let { data -> quickStateFile(context, game).apply { parentFile?.mkdirs(); writeBytes(data) }; message = "Quick save created" } ?: run { message = "Quick save could not be created" } }
-            }, modifier = Modifier.weight(1f)) { Text("Quick save", maxLines = 1) }
-            OutlinedButton(onClick = {
-                val state = quickStateFile(context, game)
-                message = if (state.isFile && runCatching { NativeGba.quickLoad(state.readBytes()) }.getOrDefault(false)) "Quick save loaded" else "No quick save found"
-            }, modifier = Modifier.weight(1f)) { Text("Load", maxLines = 1) }
+            OutlinedButton(onClick = { showSaveManager = true }, modifier = Modifier.weight(1f)) { Text("Saves", maxLines = 1) }
         }
-        if (message.isNotBlank()) Text(message, color = Mint, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+        if (message.isNotBlank()) Text(message, color = Mint, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
         AndroidView(
             factory = { GameCanvasView(it) },
             modifier = Modifier.fillMaxWidth().aspectRatio(1.5f).padding(vertical = 6.dp)
         )
         Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    HoldKey("↑", 6, onKey, Modifier.size(56.dp))
-                    Row {
-                        HoldKey("←", 5, onKey, Modifier.size(56.dp))
-                        HoldKey("↓", 7, onKey, Modifier.size(56.dp))
-                        HoldKey("→", 4, onKey, Modifier.size(56.dp))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HoldKey("B", 1, onKey, Modifier.size(66.dp))
-                    HoldKey("A", 0, onKey, Modifier.size(66.dp))
+                if (settings.touchLayout == "Flipped") {
+                    ActionPad(onKey, settings.controlSize, settings.controlOpacity)
+                    DPadControl(onKey, settings.controlSize, settings.controlOpacity)
+                } else {
+                    DPadControl(onKey, settings.controlSize, settings.controlOpacity)
+                    ActionPad(onKey, settings.controlSize, settings.controlOpacity)
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                HoldKey("SELECT", 2, onKey, Modifier.width(70.dp).height(50.dp))
-                HoldKey("START", 3, onKey, Modifier.width(70.dp).height(50.dp))
-                HoldKey("L", 9, onKey, Modifier.size(width = 52.dp, height = 44.dp))
-                HoldKey("R", 8, onKey, Modifier.size(width = 52.dp, height = 44.dp))
+                HoldKey("SELECT", 2, onKey, Modifier.width((70 * settings.controlSize).dp).height((50 * settings.controlSize).dp), settings.controlOpacity)
+                HoldKey("START", 3, onKey, Modifier.width((70 * settings.controlSize).dp).height((50 * settings.controlSize).dp), settings.controlOpacity)
+                HoldKey("L", 9, onKey, Modifier.size(width = (52 * settings.controlSize).dp, height = (44 * settings.controlSize).dp), settings.controlOpacity)
+                HoldKey("R", 8, onKey, Modifier.size(width = (52 * settings.controlSize).dp, height = (44 * settings.controlSize).dp), settings.controlOpacity)
             }
+        }
+    }
+
+    if (showControlsSettings) {
+        AlertDialog(
+            onDismissRequest = { showControlsSettings = false },
+            title = { Text("Touch controls") },
+            text = {
+                Column {
+                    Text("Layout", color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 5.dp)) {
+                        if (settings.touchLayout == "Standard") Button(onClick = {}) { Text("Standard") }
+                        else OutlinedButton(onClick = { updateSettings(settings.copy(touchLayout = "Standard")) }) { Text("Standard") }
+                        if (settings.touchLayout == "Flipped") Button(onClick = {}) { Text("Flipped") }
+                        else OutlinedButton(onClick = { updateSettings(settings.copy(touchLayout = "Flipped")) }) { Text("Flipped") }
+                    }
+                    Text("Button size · ${(settings.controlSize * 100).toInt()}%", color = Color.White, modifier = Modifier.padding(top = 12.dp))
+                    Slider(
+                        value = settings.controlSize,
+                        onValueChange = { updateSettings(settings.copy(controlSize = it)) },
+                        valueRange = 0.8f..1.05f,
+                        steps = 4
+                    )
+                    Text("Button transparency · ${(settings.controlOpacity * 100).toInt()}%", color = Color.White, modifier = Modifier.padding(top = 4.dp))
+                    Slider(
+                        value = settings.controlOpacity,
+                        onValueChange = { updateSettings(settings.copy(controlOpacity = it)) },
+                        valueRange = 0.35f..1f,
+                        steps = 5
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { showControlsSettings = false }) { Text("Done") } },
+            containerColor = Panel,
+            titleContentColor = Color.White,
+            textContentColor = Soft
+        )
+    }
+    if (showSaveManager) {
+        SaveManagerDialog(
+            slots = saveSlots,
+            onDismiss = { showSaveManager = false },
+            onSave = ::saveSlot,
+            onLoad = ::loadSlot,
+            onDelete = ::deleteSlot
+        )
+    }
+}
+
+@Composable
+private fun DPadControl(onKey: (Int, Boolean) -> Unit, scale: Float, opacity: Float) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        HoldKey("↑", 6, onKey, Modifier.size((56 * scale).dp), opacity)
+        Row {
+            HoldKey("←", 5, onKey, Modifier.size((56 * scale).dp), opacity)
+            HoldKey("↓", 7, onKey, Modifier.size((56 * scale).dp), opacity)
+            HoldKey("→", 4, onKey, Modifier.size((56 * scale).dp), opacity)
         }
     }
 }
 
 @Composable
-private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun ActionPad(onKey: (Int, Boolean) -> Unit, scale: Float, opacity: Float) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HoldKey("B", 1, onKey, Modifier.size((66 * scale).dp), opacity)
+        HoldKey("A", 0, onKey, Modifier.size((66 * scale).dp), opacity)
+    }
+}
+
+@Composable
+private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modifier: Modifier = Modifier, opacity: Float = 1f) {
     Surface(
         modifier = modifier.padding(3.dp).pointerInput(key) {
             awaitEachGesture {
@@ -188,7 +285,7 @@ private fun HoldKey(label: String, key: Int, onKey: (Int, Boolean) -> Unit, modi
                 }
             }
         },
-        color = Color(0xFF26343D),
+        color = Color(0xFF26343D).copy(alpha = opacity),
         shape = RoundedCornerShape(18.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -220,6 +317,66 @@ private const val MAX_ROM_BYTES = 32 * 1024 * 1024
 
 private fun saveFile(context: Context, game: RomEntry) = File(context.filesDir, "saves/${Integer.toHexString(game.uri.hashCode())}.sav")
 private fun quickStateFile(context: Context, game: RomEntry) = File(context.filesDir, "quickstates/${Integer.toHexString(game.uri.hashCode())}.state")
+private fun saveSlotFile(context: Context, game: RomEntry, slot: Int): File =
+    if (slot == 0) quickStateFile(context, game)
+    else File(context.filesDir, "save-states/${Integer.toHexString(game.uri.hashCode())}/slot-$slot.state")
+
+private data class SavedStateSlot(val id: Int, val title: String, val file: File)
+
+private fun loadSavedStateSlots(context: Context, game: RomEntry): List<SavedStateSlot> =
+    (0..3).map { id ->
+        SavedStateSlot(id, if (id == 0) "Quick save" else "Slot $id", saveSlotFile(context, game, id))
+    }
+
+@Composable
+private fun SaveManagerDialog(
+    slots: List<SavedStateSlot>,
+    onDismiss: () -> Unit,
+    onSave: (SavedStateSlot) -> Unit,
+    onLoad: (SavedStateSlot) -> Unit,
+    onDelete: (SavedStateSlot) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Save management") },
+        text = {
+            Column {
+                slots.forEach { slot ->
+                    val exists = slot.file.isFile
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(slot.title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (exists) java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
+                                    .format(java.util.Date(slot.file.lastModified())) else "Empty",
+                                color = Soft,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Button(onClick = { onSave(slot) }, modifier = Modifier.width(64.dp).height(40.dp)) {
+                            Text("Save", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { onLoad(slot) },
+                            enabled = exists,
+                            modifier = Modifier.width(64.dp).height(40.dp)
+                        ) { Text("Load", fontSize = 11.sp) }
+                        if (exists) {
+                            TextButton(onClick = { onDelete(slot) }, modifier = Modifier.width(42.dp)) { Text("×") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        containerColor = Panel,
+        titleContentColor = Color.White,
+        textContentColor = Soft
+    )
+}
 
 private suspend fun readRom(context: Context, game: RomEntry): ByteArray = withContext(Dispatchers.IO) {
     val uri = Uri.parse(game.uri)
@@ -260,7 +417,10 @@ data class PlayerSettings(
     val aspectRatio: String = "Original",
     val smoothPixels: Boolean = false,
     val autoSave: Boolean = true,
-    val skin: String = "Mint"
+    val skin: String = "Mint",
+    val controlSize: Float = 1f,
+    val controlOpacity: Float = 0.85f,
+    val touchLayout: String = "Standard"
 )
 
 class MainActivity : ComponentActivity() {
@@ -615,7 +775,10 @@ private object PocketStore {
                 aspectRatio = json.optString("aspectRatio", fallback.aspectRatio),
                 smoothPixels = json.optBoolean("smoothPixels", fallback.smoothPixels),
                 autoSave = json.optBoolean("autoSave", fallback.autoSave),
-                skin = json.optString("skin", fallback.skin)
+                skin = json.optString("skin", fallback.skin),
+                controlSize = json.optDouble("controlSize", fallback.controlSize.toDouble()).toFloat().coerceIn(0.8f, 1.05f),
+                controlOpacity = json.optDouble("controlOpacity", fallback.controlOpacity.toDouble()).toFloat().coerceIn(0.35f, 1f),
+                touchLayout = json.optString("touchLayout", fallback.touchLayout).let { if (it == "Flipped") it else "Standard" }
             )
         }.getOrDefault(fallback)
     }
@@ -626,5 +789,8 @@ private object PocketStore {
         .put("smoothPixels", settings.smoothPixels)
         .put("autoSave", settings.autoSave)
         .put("skin", settings.skin)
+        .put("controlSize", settings.controlSize)
+        .put("controlOpacity", settings.controlOpacity)
+        .put("touchLayout", settings.touchLayout)
 }
 
