@@ -1,4 +1,4 @@
-# Pocket GBA
+# BerryBoy Pro
 
 An independent Android GBA emulator project, started from a clean codebase. It uses an original name and interface and does not modify or copy Donut Boy Pro.
 
@@ -14,11 +14,11 @@ An independent Android GBA emulator project, started from a clean codebase. It u
 
 ## Current state
 
-PocketGBA is an independent app and does not modify or copy Donut Boy Pro. The mGBA 0.10.5 core is fetched at a pinned upstream commit during the Android build; its MPL-2.0 notice is included at `app/src/main/cpp/THIRD_PARTY_NOTICES.md`. Games need to be files the user is allowed to use. No ROMs or BIOS files are included. Touch gameplay, battery saves, rewind, quick saves, three manual save-state slots, and per-game touch layout controls are connected; audio, external-controller remapping, and shaders are later milestones. Test the build on an Android device before treating it as a release.
+BerryBoy Pro is an independent app and does not modify or copy Donut Boy Pro. The mGBA 0.10.5 core is fetched at a pinned upstream commit during the Android build; its MPL-2.0 notice is included at `app/src/main/cpp/THIRD_PARTY_NOTICES.md`. Games need to be files the user is allowed to use. No ROMs or BIOS files are included. Touch gameplay, battery saves, rewind, quick saves, three manual save-state slots, and per-game touch layout controls are connected; audio, external-controller remapping, and shaders are later milestones. Test the build on an Android device before treating it as a release.
 
 Build with Android Studio after installing an Android SDK and Gradle. No ROMs, BIOS files, game assets, or Pizza Boy code are included.
 
 ## Build a debug APK with GitHub Actions
 
-The `Build PocketGBA APK` workflow runs for pushes and pull requests targeting `main`, or when started manually from the repository's **Actions** tab. After a successful run, download the `PocketGBA-debug-apk` artifact from that workflow run. It is a debug build for testing, not a Play Store release.
+The `Build BerryBoy Pro APK` workflow runs for pushes and pull requests targeting `main`, or when started manually from the repository's **Actions** tab. After a successful run, download the `BerryBoy Pro-debug-apk` artifact from that workflow run. It is a debug build for testing, not a Play Store release.
 

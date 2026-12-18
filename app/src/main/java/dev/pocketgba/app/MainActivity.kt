@@ -478,7 +478,7 @@ private fun PocketGbaApp() {
             val started = withContext(Dispatchers.IO) { NativeGba.start(rom, save ?: ByteArray(0)) }
             if (started) playing = game else playError = NativeGba.lastError()
         } catch (error: LinkageError) {
-            playError = "The native mGBA library could not load. Install the latest PocketGBA APK from the successful build."
+            playError = "The native mGBA library could not load. Install the latest BerryBoy Pro APK from the successful build."
         } catch (error: Exception) {
             playError = error.message ?: "Could not open this game file."
         } finally {
@@ -505,7 +505,7 @@ private fun PocketGbaApp() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("POCKET GBA", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Text("BERRYBOY PRO", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                         Text(if (page == "Library") "Your game shelf" else "Player settings", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
                     }
                     Surface(color = Panel, shape = RoundedCornerShape(50)) {
