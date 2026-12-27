@@ -22,5 +22,5 @@ Build with Android Studio after installing an Android SDK and Gradle. No ROMs, B
 
 ## Build a debug APK with GitHub Actions
 
-The `Build BerryBoy Pro APK` workflow runs for pushes and pull requests targeting `main`, or when started manually from the repository's **Actions** tab. After a successful run, download the `BerryBoy Pro-debug-apk` artifact from that workflow run. It is a debug build for testing, not a Play Store release.
+The `Build BerryBoy Pro APK` workflow runs for pushes and pull requests targeting `main`, or when started manually from the repository's **Actions** tab. After a successful run, download the `BerryBoy-Pro-debug-apk` artifact from that workflow run. It is a debug build for testing, not a Play Store release.
 

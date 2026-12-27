@@ -82,3 +82,11 @@ internal object GameFileStore {
         return stableFile
     }
 }
+
+internal data class SavedStateSlot(val id: Int, val title: String, val file: File)
+
+internal fun loadSavedStateSlots(context: Context, game: RomEntry): List<SavedStateSlot> =
+    (0..3).map { id ->
+        SavedStateSlot(id, if (id == 0) "Quick save" else "Slot $id", GameFileStore.saveSlotFile(context, game, id))
+    }
+

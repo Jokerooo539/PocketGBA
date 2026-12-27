@@ -4,9 +4,14 @@
 
 PocketGBA is a single Android application module using Jetpack Compose and a native mGBA core. The runtime is split by responsibility into focused Kotlin files:
 
-- `MainActivity.kt`: activity, navigation, library and settings UI, and game session orchestration.
+- `MainActivity.kt`: activity, navigation, and game session orchestration.
+- `LibrarySettingsScreens.kt`: game library and settings screens.
+- `PlayerControls.kt` and `SaveManagerDialog.kt`: touch controls and save-slot UI.
+- `PlayerModels.kt`, `AppColors.kt`, and `PocketStore.kt`: app models, palette, and preferences.
+- `RomReader.kt`: bounded ROM and ZIP input handling.
 - `NativeGba.kt`: synchronized JNI boundary for all process-global native core calls.
-- `GameCanvasView.kt`: Android view that renders the current GBA frame and applies display settings.
+- `GameCanvasView.kt`: Android view that renders the current GBA frame, applies display settings, and maps external controllers.
+- `EmulatorAudioPlayer.kt`: Android AudioTrack playback worker.
 - `GameFileStore.kt`: app-private save paths, legacy path migration, bounded reads, and atomic writes.
 - `GameStorageKey.kt`: SHA-256 identity derived from the persisted content URI.
 - `app/src/main/cpp/emulator_jni.c`: native mGBA lifecycle, video frame, input, battery save, rewind, and state operations.

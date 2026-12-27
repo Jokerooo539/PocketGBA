@@ -8,9 +8,11 @@
 
 #include <stdint.h>
 #include <math.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define AUDIO_RING_FRAMES 16384
+#define AUDIO_READ_MAX_SAMPLES 4096
 
 static struct mCore* s_core;
 static color_t* s_frame;
@@ -33,8 +35,8 @@ static unsigned s_audio_sample_rate = 32768;
 
 #define REWIND_SLOTS 30
 #define REWIND_INTERVAL 3
-#define AUDIO_RING_FRAMES 16384
-#define AUDIO_READ_MAX_SAMPLES 4096
+#define REWIND_SLOTS 30
+#define REWIND_INTERVAL 3
 
 static void clear_rewind(void) {
 	free(s_rewind_states); s_rewind_states = NULL;
