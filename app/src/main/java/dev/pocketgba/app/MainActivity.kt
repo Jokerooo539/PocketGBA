@@ -308,9 +308,12 @@ private fun PocketGbaApp() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("BERRYBOY PRO", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                        Text(if (page == "Library") "Your game shelf" else "Player settings", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BrandLogoMark(global.appLogo, Modifier.size(46.dp))
+                        Column {
+                            Text("BERRYBOY PRO", color = Mint, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                            Text(if (page == "Library") "Your game shelf" else "Player settings", color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     Surface(color = Panel, shape = RoundedCornerShape(50)) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
