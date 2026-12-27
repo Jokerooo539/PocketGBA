@@ -1,37 +1,33 @@
 # Architecture
 
-## Current application shape
+## Current application structure
 
-PocketGBA currently uses one Android application module, Jetpack Compose, and a native mGBA core.
+PocketGBA is a single Android application module using Jetpack Compose and a native mGBA core. The runtime is split by responsibility into focused Kotlin files:
 
-- `app/src/main/java/dev/pocketgba/app/MainActivity.kt` contains the activity, Compose screens, input controls, ROM import/read helpers, persistence, and JNI declarations.
-- `app/src/main/cpp/emulator_jni.c` owns the mGBA core lifecycle, frame buffer, input state, battery-save transfer, rewind ring buffer, and save-state operations.
-- `app/src/main/cpp/CMakeLists.txt` fetches mGBA at a pinned upstream commit and builds the JNI shared library.
-- `app/src/main/AndroidManifest.xml` defines the launcher activity and application configuration.
+- `MainActivity.kt`: activity, navigation, library and settings UI, and game session orchestration.
+- `NativeGba.kt`: synchronized JNI boundary for all process-global native core calls.
+- `GameCanvasView.kt`: Android view that renders the current GBA frame and applies display settings.
+- `GameFileStore.kt`: app-private save paths, legacy path migration, bounded reads, and atomic writes.
+- `GameStorageKey.kt`: SHA-256 identity derived from the persisted content URI.
+- `app/src/main/cpp/emulator_jni.c`: native mGBA lifecycle, video frame, input, battery save, rewind, and state operations.
+- `app/src/main/cpp/CMakeLists.txt`: fetches mGBA at a pinned upstream commit and builds the JNI library.
 
-## Target direction
+## Native lifecycle and threading
 
-Refactor incrementally rather than replacing the working emulator in one change.
+The native core is process-global. Every JNI method is declared synchronized on the Kotlin singleton, so frame rendering, input, save/load, startup, and teardown share one monitor. This prevents concurrent entry into mGBA from the render and UI/background threads. Do not bypass `NativeGba` or call JNI through another bridge.
 
-1. `ui/`: Compose screens and reusable components.
-2. `library/`: ROM library state and import orchestration.
-3. `storage/`: URI persistence, stable game identity, battery saves, and save-state files.
-4. `settings/`: global and per-game settings.
-5. `emulator/`: Kotlin-facing emulator session interface and lifecycle.
-6. `cpp/`: JNI bridge and native mGBA ownership.
+The core is started on an I/O dispatcher. Frame drawing remains driven by the Android view. Battery data is checkpointed when the activity enters the stopped state and when the player composable is disposed. The core is stopped when the player screen is disposed.
 
-The Kotlin emulator boundary should own start, input, frame, save, rewind, and stop operations. UI code should not manipulate native resources directly.
+## Rendering
 
-## Native lifecycle
+The canvas keeps the GBA frame at native dimensions, preserves the original aspect ratio by default, and applies the selected smoothing and aspect settings when drawing. The stretch option intentionally fills the available view bounds.
 
-The native core is process-global. All operations must remain serialized. Rendering, input, quick save/load, battery-save extraction, and teardown must not race. Moving emulation to a dedicated thread requires a command queue or equivalent synchronization and a defined shutdown barrier.
-
-## Data ownership
+## Storage and ownership
 
 - ROM bytes are read from a user-selected content URI and passed to native code.
 - Native code owns its copied ROM buffer until the core stops.
-- Battery-save bytes are copied between Kotlin app-private files and the native core.
-- Save-state bytes are copied through JNI and stored in app-private files.
-- Persisted game entries retain the user-selected URI and display name.
+- Battery saves and save states are app-private files written through Android `AtomicFile`.
+- Save and state reads are bounded before data is passed to JNI.
+- Existing hash-based save paths and preference keys are migrated lazily to SHA-256 identifiers.
 
-Never add ROMs, BIOS files, game screenshots, or save files to the repository.
+Never add ROMs, BIOS files, screenshots, or game save files to the repository.

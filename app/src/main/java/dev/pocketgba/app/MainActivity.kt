@@ -1,13 +1,8 @@
 package dev.pocketgba.app
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
-import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -78,44 +77,6 @@ private val Panel = Color(0xFF1B2530)
 private val Mint = Color(0xFF7BE0C1)
 private val Soft = Color(0xFFACB9C7)
 
-private object NativeGba {
-    init { System.loadLibrary("pocketgba_jni") }
-    external fun start(rom: ByteArray, save: ByteArray): Boolean
-    external fun lastError(): String
-    external fun drawFrame(bitmap: Bitmap)
-    external fun setKeys(keys: Int)
-    external fun saveData(): ByteArray?
-    external fun setFastForward(enabled: Boolean)
-    external fun setRewinding(enabled: Boolean)
-    external fun quickSave(): ByteArray?
-    external fun quickLoad(state: ByteArray): Boolean
-    external fun stop()
-}
-
-private class GameCanvasView(context: Context) : View(context) {
-    private val frame = Bitmap.createBitmap(240, 160, Bitmap.Config.ARGB_8888)
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var active = true
-
-    init { setBackgroundColor(android.graphics.Color.BLACK) }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        if (!active) return
-        NativeGba.drawFrame(frame)
-        val scale = minOf(width / 240f, height / 160f)
-        val drawWidth = 240f * scale
-        val drawHeight = 160f * scale
-        val target = RectF((width - drawWidth) / 2, (height - drawHeight) / 2, (width + drawWidth) / 2, (height + drawHeight) / 2)
-        canvas.drawBitmap(frame, null, target, paint)
-        postInvalidateOnAnimation()
-    }
-
-    override fun onDetachedFromWindow() {
-        active = false
-        super.onDetachedFromWindow()
-    }
-}
 
 @Composable
 private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
@@ -125,6 +86,28 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
     var showControlsSettings by remember { mutableStateOf(false) }
     var showSaveManager by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, game.uri) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                runCatching {
+                    NativeGba.saveData()?.let { data ->
+                        GameFileStore.writeAtomically(GameFileStore.saveFile(context, game), data)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching {
+                NativeGba.saveData()?.let { data ->
+                    GameFileStore.writeAtomically(GameFileStore.saveFile(context, game), data)
+                }
+            }
+            NativeGba.stop()
+        }
+    }
     var settings by remember(game.uri) {
         mutableStateOf(PocketStore.loadOverride(context, game.uri, PocketStore.loadSettings(context)))
     }
@@ -145,7 +128,7 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
         } else {
             runCatching {
                 slot.file.parentFile?.mkdirs()
-                slot.file.writeBytes(state)
+                GameFileStore.writeAtomically(slot.file, state)
             }.onSuccess {
                 message = "${slot.title} saved"
                 saveSlots = loadSavedStateSlots(context, game)
@@ -155,7 +138,7 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
         }
     }
     fun loadSlot(slot: SavedStateSlot) {
-        val loaded = runCatching { slot.file.isFile && NativeGba.quickLoad(slot.file.readBytes()) }.getOrDefault(false)
+        val loaded = runCatching { slot.file.isFile && NativeGba.quickLoad(GameFileStore.readBounded(slot.file, GameFileStore.MAX_STATE_BYTES)) }.getOrDefault(false)
         message = if (loaded) "${slot.title} loaded" else "Could not load that save state"
         if (loaded) NativeGba.setRewinding(false)
     }
@@ -175,8 +158,8 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
             TextButton(onClick = onExit) { Text("✕ Close", fontWeight = FontWeight.Bold) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { fastForward = !fastForward; NativeGba.setFastForward(fastForward) }, modifier = Modifier.weight(1f)) {
-                Text(if (fastForward) "Speed 2×" else "Speed 1×", maxLines = 1)
+            OutlinedButton(onClick = { fastForward = !fastForward; NativeGba.setFastForward(if (fastForward) settings.fastForward else 1f) }, modifier = Modifier.weight(1f)) {
+                Text(if (fastForward) "Speed ${settings.fastForward.toInt()}×" else "Speed 1×", maxLines = 1)
             }
             HoldAction("⏪ Rewind", { pressed -> NativeGba.setRewinding(pressed) }, Modifier.weight(1f).height(42.dp))
             OutlinedButton(onClick = { showSaveManager = true }, modifier = Modifier.weight(1f)) { Text("Saves", maxLines = 1) }
@@ -184,7 +167,8 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
         if (message.isNotBlank()) Text(message, color = Mint, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
         AndroidView(
             factory = { GameCanvasView(it) },
-            modifier = Modifier.fillMaxWidth().aspectRatio(1.5f).padding(vertical = 6.dp)
+            modifier = Modifier.fillMaxWidth().aspectRatio(if (settings.aspectRatio == "4:3") 4f / 3f else 1.5f).padding(vertical = 6.dp),
+            update = { it.setRenderSettings(settings.aspectRatio, settings.smoothPixels) }
         )
         Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -315,50 +299,11 @@ private fun HoldAction(label: String, onPress: (Boolean) -> Unit, modifier: Modi
 
 private const val MAX_ROM_BYTES = 32 * 1024 * 1024
 
-private fun migratedGameFile(context: Context, directory: String, game: RomEntry, suffix: String): File {
-    val stableId = GameStorageKey.fromUri(game.uri)
-    val stableFile = File(context.filesDir, "$directory/$stableId$suffix")
-    val legacyId = Integer.toHexString(game.uri.hashCode())
-    val legacyFile = File(context.filesDir, "$directory/$legacyId$suffix")
-    if (!stableFile.exists() && legacyFile.isFile) {
-        val migrated = runCatching {
-            stableFile.parentFile?.mkdirs()
-            legacyFile.copyTo(stableFile, overwrite = false)
-            legacyFile.delete()
-        }.isSuccess
-        if (!migrated) return legacyFile
-    }
-    return stableFile
-}
-
-private fun saveFile(context: Context, game: RomEntry): File =
-    migratedGameFile(context, "saves", game, ".sav")
-
-private fun quickStateFile(context: Context, game: RomEntry): File =
-    migratedGameFile(context, "quickstates", game, ".state")
-
-private fun saveSlotFile(context: Context, game: RomEntry, slot: Int): File {
-    if (slot == 0) return quickStateFile(context, game)
-    val stableId = GameStorageKey.fromUri(game.uri)
-    val stableFile = File(context.filesDir, "save-states/$stableId/slot-$slot.state")
-    val legacyId = Integer.toHexString(game.uri.hashCode())
-    val legacyFile = File(context.filesDir, "save-states/$legacyId/slot-$slot.state")
-    if (!stableFile.exists() && legacyFile.isFile) {
-        val migrated = runCatching {
-            stableFile.parentFile?.mkdirs()
-            legacyFile.copyTo(stableFile, overwrite = false)
-            legacyFile.delete()
-        }.isSuccess
-        if (!migrated) return legacyFile
-    }
-    return stableFile
-}
-
 private data class SavedStateSlot(val id: Int, val title: String, val file: File)
 
 private fun loadSavedStateSlots(context: Context, game: RomEntry): List<SavedStateSlot> =
     (0..3).map { id ->
-        SavedStateSlot(id, if (id == 0) "Quick save" else "Slot $id", saveSlotFile(context, game, id))
+        SavedStateSlot(id, if (id == 0) "Quick save" else "Slot $id", GameFileStore.saveSlotFile(context, game, id))
     }
 
 @Composable
@@ -413,18 +358,37 @@ private fun SaveManagerDialog(
 
 private suspend fun readRom(context: Context, game: RomEntry): ByteArray = withContext(Dispatchers.IO) {
     val uri = Uri.parse(game.uri)
-    val source = context.contentResolver.openInputStream(uri) ?: throw IOException("Android could not open this file.")
+    val source = context.contentResolver.openInputStream(uri)
+        ?: throw IOException("Android could not open this file.")
     source.use { input ->
         if (game.title.endsWith(".zip", ignoreCase = true)) {
             ZipInputStream(input).use { zip ->
                 var entry = zip.nextEntry
+                var entryCount = 0
+                var skippedBytes = 0L
+                val discard = ByteArray(16 * 1024)
                 while (entry != null) {
-                    if (!entry.isDirectory && entry.name.endsWith(".gba", ignoreCase = true)) return@withContext readLimited(zip)
+                    entryCount++
+                    if (entryCount > 128) throw IOException("This ZIP contains too many entries.")
+                    if (!entry.isDirectory && entry.name.endsWith(".gba", ignoreCase = true)) {
+                        return@withContext readLimited(zip)
+                    }
+                    while (true) {
+                        val count = zip.read(discard)
+                        if (count < 0) break
+                        skippedBytes += count
+                        if (skippedBytes > 64L * 1024 * 1024) {
+                            throw IOException("This ZIP expands beyond the supported scan limit.")
+                        }
+                    }
+                    zip.closeEntry()
                     entry = zip.nextEntry
                 }
                 throw IOException("This ZIP file does not contain a .gba game file.")
             }
-        } else readLimited(input)
+        } else {
+            readLimited(input)
+        }
     }
 }
 
@@ -506,7 +470,7 @@ private fun PocketGbaApp() {
         loadingGame = true
         playError = null
         try {
-            val save = withContext(Dispatchers.IO) { saveFile(context, game).takeIf { it.isFile }?.readBytes() }
+            val save = withContext(Dispatchers.IO) { GameFileStore.saveFile(context, game).takeIf { it.isFile }?.let { GameFileStore.readBounded(it, GameFileStore.MAX_SAVE_BYTES) } }
             val rom = withContext(Dispatchers.IO) { readRom(context, game) }
             val started = withContext(Dispatchers.IO) { NativeGba.start(rom, save ?: ByteArray(0)) }
             if (started) playing = game else playError = NativeGba.lastError()
@@ -524,7 +488,7 @@ private fun PocketGbaApp() {
         if (playing != null) {
             val game = playing!!
             fun exitGame() {
-                runCatching { NativeGba.saveData()?.let { data -> saveFile(context, game).apply { parentFile?.mkdirs(); writeBytes(data) } } }
+                runCatching { NativeGba.saveData()?.let { data -> GameFileStore.writeAtomically(GameFileStore.saveFile(context, game), data) } }
                 NativeGba.stop()
                 playing = null
             }
