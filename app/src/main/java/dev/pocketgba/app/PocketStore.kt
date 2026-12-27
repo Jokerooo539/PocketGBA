@@ -80,7 +80,8 @@ internal object PocketStore {
                 skin = json.optString("skin", fallback.skin),
                 controlSize = json.optDouble("controlSize", fallback.controlSize.toDouble()).toFloat().coerceIn(0.8f, 1.05f),
                 controlOpacity = json.optDouble("controlOpacity", fallback.controlOpacity.toDouble()).toFloat().coerceIn(0.35f, 1f),
-                touchLayout = json.optString("touchLayout", fallback.touchLayout).let { if (it == "Flipped") it else "Standard" }
+                touchLayout = json.optString("touchLayout", fallback.touchLayout).let { if (it == "Flipped") it else "Standard" },
+                appLogo = json.optString("appLogo", fallback.appLogo).let { if (it in brandLogoNames) it else "Portal" }
             )
         }.getOrDefault(fallback)
     }
@@ -94,5 +95,6 @@ internal object PocketStore {
         .put("controlSize", settings.controlSize)
         .put("controlOpacity", settings.controlOpacity)
         .put("touchLayout", settings.touchLayout)
+        .put("appLogo", settings.appLogo)
 }
 
