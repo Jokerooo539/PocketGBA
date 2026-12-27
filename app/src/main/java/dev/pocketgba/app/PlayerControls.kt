@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-@Composable
 private fun skinSurface(skin: String): Color = when (skin) {
     "Slate" -> Color(0xFF354657)
     "Classic" -> Color(0xFF665C43)
@@ -35,6 +34,7 @@ private fun skinAccent(skin: String): Color = when (skin) {
     else -> Mint
 }
 
+@Composable
 internal fun DPadControl(onKey: (Int, Boolean) -> Unit, scale: Float, opacity: Float, skin: String = "Mint") {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         HoldKey("↑", 6, onKey, Modifier.size((56 * scale).dp), opacity, skin)

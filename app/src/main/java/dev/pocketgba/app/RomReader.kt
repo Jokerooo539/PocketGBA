@@ -10,63 +10,6 @@ import kotlinx.coroutines.withContext
 
 internal const val MAX_ROM_BYTES = 32 * 1024 * 1024
 
-private data class SavedStateSlot(val id: Int, val title: String, val file: File)
-
-private fun loadSavedStateSlots(context: Context, game: RomEntry): List<SavedStateSlot> =
-    (0..3).map { id ->
-        SavedStateSlot(id, if (id == 0) "Quick save" else "Slot $id", GameFileStore.saveSlotFile(context, game, id))
-    }
-
-@Composable
-private fun SaveManagerDialog(
-    slots: List<SavedStateSlot>,
-    onDismiss: () -> Unit,
-    onSave: (SavedStateSlot) -> Unit,
-    onLoad: (SavedStateSlot) -> Unit,
-    onDelete: (SavedStateSlot) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Save management") },
-        text = {
-            Column {
-                slots.forEach { slot ->
-                    val exists = slot.file.isFile
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(slot.title, color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (exists) java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
-                                    .format(java.util.Date(slot.file.lastModified())) else "Empty",
-                                color = Soft,
-                                fontSize = 10.sp
-                            )
-                        }
-                        Button(onClick = { onSave(slot) }, modifier = Modifier.width(64.dp).height(40.dp)) {
-                            Text("Save", fontSize = 11.sp)
-                        }
-                        OutlinedButton(
-                            onClick = { onLoad(slot) },
-                            enabled = exists,
-                            modifier = Modifier.width(64.dp).height(40.dp)
-                        ) { Text("Load", fontSize = 11.sp) }
-                        if (exists) {
-                            TextButton(onClick = { onDelete(slot) }, modifier = Modifier.width(42.dp)) { Text("×") }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        containerColor = Panel,
-        titleContentColor = Color.White,
-        textContentColor = Soft
-    )
-}
-
 internal suspend fun readRom(context: Context, game: RomEntry): ByteArray = withContext(Dispatchers.IO) {
     val uri = Uri.parse(game.uri)
     val source = context.contentResolver.openInputStream(uri)

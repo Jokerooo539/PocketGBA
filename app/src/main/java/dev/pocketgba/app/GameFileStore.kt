@@ -75,9 +75,9 @@ internal object GameFileStore {
             val migrated = runCatching {
                 val bytes = readBounded(legacyFile, maxBytes)
                 writeAtomically(stableFile, bytes)
-                if (!legacyFile.delete()) throw IOException("Could not remove the migrated legacy save.")
             }.isSuccess
             if (!migrated) return legacyFile
+            runCatching { legacyFile.delete() }
         }
         return stableFile
     }
