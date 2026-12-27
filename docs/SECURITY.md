@@ -30,7 +30,8 @@ A collision in an old hash-based key may already have caused two games to share 
 ## JNI and lifecycle
 
 - All native entry points are serialized by synchronized methods on the Kotlin JNI singleton.
-- Validate null references, array lengths, native state, bitmap dimensions, bitmap stride, and allocation results.
+- Validate null references, array lengths, native state, bitmap dimensions, bitmap stride, ROM/save size limits, and allocation results.
+- Reject saved battery data if mGBA reports that it cannot restore the supplied data.
 - Keep native allocations and JNI array access lifetimes explicit.
 - Rewind history is only advanced when mGBA successfully saves a state; failed rewind loads clear the rewind history.
 - Fast-forward is clamped to a bounded multiplier.

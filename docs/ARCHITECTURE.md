@@ -20,7 +20,7 @@ The core is started on an I/O dispatcher. Frame drawing remains driven by the An
 
 ## Rendering
 
-The canvas keeps the GBA frame at native dimensions, preserves the original aspect ratio by default, and applies the selected smoothing and aspect settings when drawing. The stretch option intentionally fills the available view bounds.
+The canvas keeps the GBA frame at its 240x160 native dimensions, preserves the original aspect ratio by default, and applies the selected smoothing and aspect settings when drawing. The stretch option intentionally fills the available view bounds. Hardware controllers can use digital buttons, D-pad keys, analog sticks, and triggers.
 
 ## Storage and ownership
 

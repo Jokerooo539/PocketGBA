@@ -168,7 +168,11 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
         AndroidView(
             factory = { GameCanvasView(it) },
             modifier = Modifier.fillMaxWidth().aspectRatio(if (settings.aspectRatio == "4:3") 4f / 3f else 1.5f).padding(vertical = 6.dp),
-            update = { it.setRenderSettings(settings.aspectRatio, settings.smoothPixels) }
+            update = {
+                it.setRenderSettings(settings.aspectRatio, settings.smoothPixels)
+                it.onControllerKey = onKey
+                it.requestFocus()
+            }
         )
         Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.SpaceEvenly) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -470,7 +474,10 @@ private fun PocketGbaApp() {
         loadingGame = true
         playError = null
         try {
-            val save = withContext(Dispatchers.IO) { GameFileStore.saveFile(context, game).takeIf { it.isFile }?.let { GameFileStore.readBounded(it, GameFileStore.MAX_SAVE_BYTES) } }
+            val save = withContext(Dispatchers.IO) {
+                val file = GameFileStore.saveFile(context, game)
+                if (file.isFile) runCatching { GameFileStore.readBounded(file, GameFileStore.MAX_SAVE_BYTES) }.getOrNull() else null
+            }
             val rom = withContext(Dispatchers.IO) { readRom(context, game) }
             val started = withContext(Dispatchers.IO) { NativeGba.start(rom, save ?: ByteArray(0)) }
             if (started) playing = game else playError = NativeGba.lastError()

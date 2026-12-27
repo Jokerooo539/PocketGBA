@@ -46,13 +46,12 @@ internal object GameFileStore {
         val parent = file.parentFile ?: throw IOException("Save path has no parent directory.")
         if (!parent.exists() && !parent.mkdirs()) throw IOException("Could not create the save directory.")
         val atomicFile = AtomicFile(file)
-        var stream: java.io.FileOutputStream? = null
+        val stream = atomicFile.startWrite()
         try {
-            stream = atomicFile.startWrite()
             stream.write(bytes)
             atomicFile.finishWrite(stream)
         } catch (error: Exception) {
-            if (stream != null) atomicFile.failWrite(stream)
+            runCatching { atomicFile.failWrite(stream) }
             throw error
         }
     }
@@ -73,13 +72,12 @@ internal object GameFileStore {
 
     private fun migrateIfNeeded(stableFile: File, legacyFile: File, maxBytes: Int): File {
         if (!stableFile.exists() && legacyFile.isFile) {
-            runCatching {
+            val migrated = runCatching {
                 val bytes = readBounded(legacyFile, maxBytes)
                 writeAtomically(stableFile, bytes)
                 if (!legacyFile.delete()) throw IOException("Could not remove the migrated legacy save.")
-            }.onFailure {
-                return legacyFile
-            }
+            }.isSuccess
+            if (!migrated) return legacyFile
         }
         return stableFile
     }

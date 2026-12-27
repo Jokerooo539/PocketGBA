@@ -103,14 +103,21 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 				free(s_rom_data); s_rom_data = NULL;
 				return fail(env, "Android could not access the saved battery data.");
 			}
-			s_core->savedataRestore(s_core, save_data, (size_t) save_size, true);
+			bool restored = s_core->savedataRestore(s_core, save_data, (size_t) save_size, true);
 			(*env)->ReleaseByteArrayElements(env, save, save_data, JNI_ABORT);
+			if (!restored) {
+				mCoreConfigDeinit(&s_core->config);
+				s_core->deinit(s_core);
+				s_core = NULL;
+				free(s_rom_data); s_rom_data = NULL;
+				return fail(env, "The saved battery data is not valid for this game.");
+			}
 		}
 	}
 
 	unsigned width = 0, height = 0;
 	s_core->desiredVideoDimensions(s_core, &width, &height);
-	if (!width || !height || width > 1024 || height > 1024) {
+	if (width != 240 || height != 160) {
 		mCoreConfigDeinit(&s_core->config);
 		s_core->deinit(s_core);
 		s_core = NULL;
