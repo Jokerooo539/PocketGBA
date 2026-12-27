@@ -2,6 +2,7 @@
     <application
         android:allowBackup="true"
         android:label="BerryBoy Pro"
+        android:icon="@drawable/ic_berryboy_portal"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
