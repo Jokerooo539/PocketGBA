@@ -10,6 +10,6 @@ data class PlayerSettings(
     val skin: String = "Mint",
     val controlSize: Float = 1f,
     val controlOpacity: Float = 0.85f,
-    val touchLayout: String = "Standard"
+    val touchLayout: String = "Standard",
+    val appLogo: String = "Portal"
 )
-
