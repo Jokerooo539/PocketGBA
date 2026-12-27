@@ -120,6 +120,35 @@ internal fun LibraryPage(
 internal fun SettingsPage(modifier: Modifier, settings: PlayerSettings, onChange: (PlayerSettings) -> Unit) {
     LazyColumn(modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
         item {
+            Text("APP IDENTITY", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+            Spacer(Modifier.height(8.dp))
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        BrandLogoMark(settings.appLogo, Modifier.size(58.dp))
+                        Column {
+                            Text("BERRYBOY PRO", color = Color.White, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                            Text("${settings.appLogo} logo selected", color = Mint, fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Choose your app logo", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("Your choice is saved on this device and shown in the app header.", color = Soft, fontSize = 12.sp)
+                    Spacer(Modifier.height(10.dp))
+                    brandLogoNames.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            pair.forEach { name ->
+                                Box(Modifier.weight(1f)) {
+                                    BrandLogoChoice(settings.appLogo == name, name) { onChange(settings.copy(appLogo = name)) }
+                                }
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
             Text("PLAYBACK", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
             Spacer(Modifier.height(8.dp))
             SpeedSetting(settings.fastForward) { onChange(settings.copy(fastForward = it)) }
@@ -186,4 +215,3 @@ private fun ChoiceSetting(title: String, value: String, choices: List<String>, o
         }
     }
 }
-
