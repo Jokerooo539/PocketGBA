@@ -315,11 +315,44 @@ private fun HoldAction(label: String, onPress: (Boolean) -> Unit, modifier: Modi
 
 private const val MAX_ROM_BYTES = 32 * 1024 * 1024
 
-private fun saveFile(context: Context, game: RomEntry) = File(context.filesDir, "saves/${Integer.toHexString(game.uri.hashCode())}.sav")
-private fun quickStateFile(context: Context, game: RomEntry) = File(context.filesDir, "quickstates/${Integer.toHexString(game.uri.hashCode())}.state")
-private fun saveSlotFile(context: Context, game: RomEntry, slot: Int): File =
-    if (slot == 0) quickStateFile(context, game)
-    else File(context.filesDir, "save-states/${Integer.toHexString(game.uri.hashCode())}/slot-$slot.state")
+private fun migratedGameFile(context: Context, directory: String, game: RomEntry, suffix: String): File {
+    val stableId = GameStorageKey.fromUri(game.uri)
+    val stableFile = File(context.filesDir, "$directory/$stableId$suffix")
+    val legacyId = Integer.toHexString(game.uri.hashCode())
+    val legacyFile = File(context.filesDir, "$directory/$legacyId$suffix")
+    if (!stableFile.exists() && legacyFile.isFile) {
+        val migrated = runCatching {
+            stableFile.parentFile?.mkdirs()
+            legacyFile.copyTo(stableFile, overwrite = false)
+            legacyFile.delete()
+        }.isSuccess
+        if (!migrated) return legacyFile
+    }
+    return stableFile
+}
+
+private fun saveFile(context: Context, game: RomEntry): File =
+    migratedGameFile(context, "saves", game, ".sav")
+
+private fun quickStateFile(context: Context, game: RomEntry): File =
+    migratedGameFile(context, "quickstates", game, ".state")
+
+private fun saveSlotFile(context: Context, game: RomEntry, slot: Int): File {
+    if (slot == 0) return quickStateFile(context, game)
+    val stableId = GameStorageKey.fromUri(game.uri)
+    val stableFile = File(context.filesDir, "save-states/$stableId/slot-$slot.state")
+    val legacyId = Integer.toHexString(game.uri.hashCode())
+    val legacyFile = File(context.filesDir, "save-states/$legacyId/slot-$slot.state")
+    if (!stableFile.exists() && legacyFile.isFile) {
+        val migrated = runCatching {
+            stableFile.parentFile?.mkdirs()
+            legacyFile.copyTo(stableFile, overwrite = false)
+            legacyFile.delete()
+        }.isSuccess
+        if (!migrated) return legacyFile
+    }
+    return stableFile
+}
 
 private data class SavedStateSlot(val id: Int, val title: String, val file: File)
 
@@ -749,13 +782,22 @@ private object PocketStore {
         context.getSharedPreferences(PREFS, 0).edit().putString(SETTINGS, settingsJson(settings).toString()).apply()
     }
 
-    fun loadOverride(context: android.content.Context, uri: String, fallback: PlayerSettings): PlayerSettings = readSettings(
-        context.getSharedPreferences(PREFS, 0).getString("game:${uri.hashCode()}", null), fallback
-    )
+    fun loadOverride(context: Context, uri: String, fallback: PlayerSettings): PlayerSettings {
+        val preferences = context.getSharedPreferences(PREFS, 0)
+        val stableKey = "game:${GameStorageKey.fromUri(uri)}"
+        val stored = preferences.getString(stableKey, null)
+        if (stored != null) return readSettings(stored, fallback)
 
-    fun saveOverride(context: android.content.Context, uri: String, settings: PlayerSettings) {
+        // Migrate the previous hashCode-based key without discarding user settings.
+        val legacyKey = "game:${uri.hashCode()}"
+        val legacy = preferences.getString(legacyKey, null) ?: return fallback
+        preferences.edit().putString(stableKey, legacy).apply()
+        return readSettings(legacy, fallback)
+    }
+
+    fun saveOverride(context: Context, uri: String, settings: PlayerSettings) {
         context.getSharedPreferences(PREFS, 0).edit()
-            .putString("game:${uri.hashCode()}", settingsJson(settings).toString()).apply()
+            .putString("game:${GameStorageKey.fromUri(uri)}", settingsJson(settings).toString()).apply()
     }
 
     fun displayName(context: android.content.Context, uri: Uri): String {
