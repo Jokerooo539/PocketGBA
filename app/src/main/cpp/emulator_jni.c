@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include <math.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -25,15 +26,41 @@ static size_t s_state_size;
 static unsigned s_rewind_count;
 static unsigned s_rewind_head;
 static unsigned s_frame_ticks;
+static int16_t s_audio_ring[AUDIO_RING_FRAMES * 2];
+static unsigned s_audio_read;
+static unsigned s_audio_write;
+static unsigned s_audio_sample_rate = 32768;
 
 #define REWIND_SLOTS 30
 #define REWIND_INTERVAL 3
+#define AUDIO_RING_FRAMES 16384
+#define AUDIO_READ_MAX_SAMPLES 4096
 
 static void clear_rewind(void) {
 	free(s_rewind_states); s_rewind_states = NULL;
 	free(s_rewind_frames); s_rewind_frames = NULL;
 	s_rewind_count = s_rewind_head = s_frame_ticks = 0;
 }
+
+static void audio_rate_changed(struct mAVStream* stream, unsigned rate) {
+	(void) stream;
+	if (rate >= 8000 && rate <= 96000) s_audio_sample_rate = rate;
+}
+
+static void audio_post_frame(struct mAVStream* stream, int16_t left, int16_t right) {
+	(void) stream;
+	if (s_fast_forward_frames > 1) return;
+	unsigned next = (s_audio_write + 1) % AUDIO_RING_FRAMES;
+	if (next == s_audio_read) s_audio_read = (s_audio_read + 1) % AUDIO_RING_FRAMES;
+	s_audio_ring[s_audio_write * 2] = left;
+	s_audio_ring[s_audio_write * 2 + 1] = right;
+	s_audio_write = next;
+}
+
+static struct mAVStream s_audio_stream = {
+	.audioRateChanged = audio_rate_changed,
+	.postAudioFrame = audio_post_frame
+};
 
 static jboolean fail(JNIEnv* env, const char* message) {
 	s_last_error = message;
@@ -46,6 +73,11 @@ JNIEXPORT jboolean JNICALL
 Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom, jbyteArray save) {
 	(void) self;
 	if (s_core) return fail(env, "A game is already running.");
+	clear_rewind();
+	s_state_size = 0;
+	s_width = s_height = 0;
+	s_audio_read = s_audio_write = 0;
+	s_audio_sample_rate = 32768;
 	clear_rewind();
 	s_state_size = 0;
 	s_width = s_height = 0;
@@ -67,6 +99,8 @@ Java_dev_pocketgba_app_NativeGba_start(JNIEnv* env, jobject self, jbyteArray rom
 	}
 	mCoreInitConfig(s_core, "pocketgba");
 	mCoreLoadConfig(s_core);
+	s_core->setAVStream(s_core, &s_audio_stream);
+	s_core->setAudioBufferSize(s_core, 4096);
 	struct VFile* vf = VFileFromConstMemory(s_rom_data, (size_t) rom_size);
 	if (!vf || !s_core->loadROM(s_core, vf)) {
 		if (vf) vf->close(vf);
@@ -219,6 +253,7 @@ Java_dev_pocketgba_app_NativeGba_setFastForward(JNIEnv* env, jobject self, jfloa
 	s_fast_forward_frames = (unsigned) (multiplier + 0.5f);
 	if (s_fast_forward_frames < 1) s_fast_forward_frames = 1;
 	if (s_fast_forward_frames > 8) s_fast_forward_frames = 8;
+	if (s_fast_forward_frames > 1) s_audio_read = s_audio_write;
 }
 
 JNIEXPORT void JNICALL
@@ -226,6 +261,35 @@ Java_dev_pocketgba_app_NativeGba_setRewinding(JNIEnv* env, jobject self, jboolea
 	(void) env; (void) self;
 	s_rewinding = enabled == JNI_TRUE;
 	s_frame_ticks = 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_pocketgba_app_NativeGba_audioSampleRate(JNIEnv* env, jobject self) {
+	(void) env; (void) self;
+	return (jint) s_audio_sample_rate;
+}
+
+JNIEXPORT jint JNICALL
+Java_dev_pocketgba_app_NativeGba_readAudio(JNIEnv* env, jobject self, jshortArray output) {
+	(void) self;
+	if (!output) return 0;
+	jsize length = (*env)->GetArrayLength(env, output);
+	if ((*env)->ExceptionCheck(env) || length < 2) return 0;
+	jsize count = length;
+	if (count > AUDIO_READ_MAX_SAMPLES) count = AUDIO_READ_MAX_SAMPLES;
+	count &= ~1;
+	int16_t samples[AUDIO_READ_MAX_SAMPLES];
+	jsize copied = 0;
+	while (copied < count && s_audio_read != s_audio_write) {
+		samples[copied++] = s_audio_ring[s_audio_read * 2];
+		samples[copied++] = s_audio_ring[s_audio_read * 2 + 1];
+		s_audio_read = (s_audio_read + 1) % AUDIO_RING_FRAMES;
+	}
+	if (copied > 0) {
+		(*env)->SetShortArrayRegion(env, output, 0, copied, (const jshort*) samples);
+		if ((*env)->ExceptionCheck(env)) return 0;
+	}
+	return copied;
 }
 
 JNIEXPORT jbyteArray JNICALL
@@ -277,6 +341,7 @@ Java_dev_pocketgba_app_NativeGba_stop(JNIEnv* env, jobject self) {
 		s_width = s_height = s_state_size = 0;
 		s_fast_forward_frames = 1;
 		s_rewinding = false;
+		s_audio_read = s_audio_write = 0;
 		return;
 	}
 	s_core->setKeys(s_core, 0);
@@ -292,5 +357,6 @@ Java_dev_pocketgba_app_NativeGba_stop(JNIEnv* env, jobject self) {
 	s_fast_forward_frames = 1;
 	s_rewinding = false;
 	s_state_size = 0;
+	s_audio_read = s_audio_write = 0;
 }
 

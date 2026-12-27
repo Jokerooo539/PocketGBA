@@ -87,6 +87,10 @@ private fun GamePlayerScreen(game: RomEntry, onExit: () -> Unit) {
     var showSaveManager by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(game.uri) {
+        val audioPlayer = runCatching { EmulatorAudioPlayer(NativeGba.audioSampleRate()) }.getOrNull()
+        onDispose { audioPlayer?.close() }
+    }
     DisposableEffect(lifecycleOwner, game.uri) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {

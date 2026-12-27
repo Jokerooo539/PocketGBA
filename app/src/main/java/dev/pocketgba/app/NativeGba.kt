@@ -10,6 +10,8 @@ internal object NativeGba {
     @Synchronized external fun drawFrame(bitmap: Bitmap)
     @Synchronized external fun setKeys(keys: Int)
     @Synchronized external fun saveData(): ByteArray?
+    @Synchronized external fun audioSampleRate(): Int
+    @Synchronized external fun readAudio(samples: ShortArray): Int
     @Synchronized external fun setFastForward(multiplier: Float)
     @Synchronized external fun setRewinding(enabled: Boolean)
     @Synchronized external fun quickSave(): ByteArray?
